@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { cpSync, readFileSync, writeFileSync } from "node:fs";
 import { chromium, type BrowserContext, type Page } from "playwright-core";
-import { afterAll, beforeAll, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, expect, it } from "vitest";
 // @ts-expect-error plain JavaScript module
 import { startPortal } from "../node_modules/@b-agent/core/demo-portal/serve.mjs";
 
@@ -22,14 +22,27 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => { await ctx?.close(); await portal?.close(); });
 
+const errors: string[] = [];
+afterEach(async (t) => {
+  // Say what the user would have seen, then close everything so tests stay independent.
+  for (const p of ctx.pages()) {
+    if (t.task.result?.state === "fail") console.log(p.url(), "\n", await p.locator("body").innerText({ timeout: 2000 }).catch(String), "\n", errors.join("\n"));
+    if (p.url().startsWith("chrome-extension:") || p.url().startsWith("http")) await p.close();
+  }
+  errors.length = 0;
+});
+
 async function task(text: string, address?: string): Promise<{ panel: Page; site: Page }> {
   const panel = await ctx.newPage();
+  panel.setDefaultTimeout(12_000);
+  panel.on("pageerror", (e) => errors.push(e.message));
+  panel.on("console", (m) => errors.push(m.text()));
   await panel.goto(`chrome-extension://${id}/sidepanel.html`);
   await panel.getByText("Try the demo without a model key").click();
   if (address) await panel.getByLabel("Site").fill(address);
   await panel.getByLabel("Request").fill(text);
   await panel.getByLabel("Send").click();
-  const opened = ctx.waitForEvent("page");
+  const opened = ctx.waitForEvent("page", { timeout: 12_000 });
   await panel.getByRole("button", { name: "Start" }).click();
   return { panel, site: await opened };
 }
