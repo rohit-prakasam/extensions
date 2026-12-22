@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { EMPTY, Vault, WrongPassphrase, type VaultStore } from "../lib/vault";
-import { mask, reasonText } from "../lib/words";
+import { mask, reasonText } from "@b-agent/core";
 import { toUrl } from "../lib/session";
 
 const mem = () => { let v: Awaited<ReturnType<VaultStore["get"]>>; const s: VaultStore & { raw(): string } = { get: async () => v, set: async (x) => { v = x; }, clear: async () => { v = undefined; }, raw: () => JSON.stringify(v) }; return s; };

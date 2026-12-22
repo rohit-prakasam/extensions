@@ -22,10 +22,11 @@ beforeAll(async () => {
 }, 60_000);
 afterAll(async () => { await ctx?.close(); await portal?.close(); });
 
-async function task(text: string): Promise<{ panel: Page; site: Page }> {
+async function task(text: string, address?: string): Promise<{ panel: Page; site: Page }> {
   const panel = await ctx.newPage();
   await panel.goto(`chrome-extension://${id}/sidepanel.html`);
   await panel.getByText("Try the demo without a model key").click();
+  if (address) await panel.getByLabel("Site").fill(address);
   await panel.getByLabel("Request").fill(text);
   await panel.getByLabel("Send").click();
   const opened = ctx.waitForEvent("page");
@@ -40,12 +41,23 @@ it("approves on the reviewed demo site and verifies the result", async () => {
   expect(portal.log.map((l) => `${l.path}:${l.fields["course"]}`)).toEqual(["/register:CS401"]);
 }, 40_000);
 
+it("lets the user press the button on a page without a reviewed adapter", async () => {
+  portal.log.length = 0;
+  const { panel, site } = await task("Register for CS301", "http://127.0.0.1:4173/");
+  await panel.getByText("Press the highlighted button yourself").waitFor();
+  expect(portal.log).toEqual([]);
+  await site.bringToFront();
+  await site.locator('button[value="CS301"]').click();
+  await panel.getByText("The site confirms it.").waitFor();
+  expect(portal.log).toHaveLength(1);
+}, 40_000);
+
 it("refusing sends nothing and history records it", async () => {
   portal.log.length = 0;
-  const { panel } = await task("Register for CS301");
+  const { panel } = await task("Register for CS401L");
   await panel.getByRole("button", { name: "Refuse" }).click();
   await panel.getByText("You chose not to continue.").waitFor();
   expect(portal.log).toEqual([]);
   await panel.getByLabel("History").click();
-  await panel.getByText("Register for CS301").first().waitFor();
+  await panel.getByText("Register for CS401L").first().waitFor();
 }, 40_000);

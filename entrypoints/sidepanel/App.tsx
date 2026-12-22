@@ -1,8 +1,7 @@
-import { ModelError, parseRequest, providerBase, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord } from "@b-agent/core";
+import { goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl, type RunView } from "../../lib/session";
+import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl } from "../../lib/session";
 import { EMPTY, extensionStore, Vault, WrongPassphrase, type VaultData } from "../../lib/vault";
-import { goalText, mask, nameText, reasonText, STATUS_TEXT } from "../../lib/words";
 
 type Screen = "chat" | "model" | "details" | "history";
 const IDLE_MS = 15 * 60_000;
@@ -176,7 +175,7 @@ function History() {
 }
 
 function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; demo: boolean; view: RunView | null; setView: React.Dispatch<React.SetStateAction<RunView | null>>; abort: React.RefObject<AbortController | null>; busy: boolean }) {
-  const [site, setSite] = useState(demo ? DEMO_ORIGIN : "");
+  const [site, setSite] = useState(demo ? `${DEMO_ORIGIN}/courses` : "");
   const [text, setText] = useState("");
   const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number } | null>(null);
   const [err, setErr] = useState("");
@@ -202,7 +201,7 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
     if (!await requestAccess([url.origin])) { setErr("The assistant needs access to this site to help."); return; }
     setErr("");
     abort.current = new AbortController();
-    setView({ status: "RUNNING", reason: "", steps: ["RUNNING"], notices: [], ask: null, result: null });
+    setView(NEW_VIEW);
     try {
       await startRun({ url, goals: plan.goals, vault: data, demo, signal: abort.current.signal, change: (f) => setView((v) => (v ? f(v) : v)) });
     } catch (e) { setView(null); setErr(e instanceof Error ? e.message : "The task could not start."); }
@@ -218,7 +217,7 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
       {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span></div>}
       {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
       {err && <p className="err" role="alert">{err}</p>}
-      {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s as RunView["status"]]}</li>; })}</ul></div>}
+      {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
       {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
       {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
       {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
