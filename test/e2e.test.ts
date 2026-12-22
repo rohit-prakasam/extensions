@@ -74,3 +74,42 @@ it("refusing sends nothing and history records it", async () => {
   await panel.getByLabel("History").click();
   await panel.getByText("Register for CS401L").first().waitFor();
 }, 40_000);
+
+it("asks page by page the first time, then once, and exports a log without values", async () => {
+  const fill = async (panel: Page): Promise<void> => {
+    const form = panel.getByRole("group", { name: "Details needed" });
+    for (const box of await form.locator("input:not([type=checkbox])").all()) {
+      const type = await box.getAttribute("type");
+      await box.fill(type === "date" ? "2008-04-09" : type === "email" ? "asha@example.com" : type === "tel" ? "9876543210" : type === "number" ? "91" : "Asha Example");
+    }
+    for (const list of await form.locator("select").all()) await list.selectOption({ index: 1 });
+    await form.getByRole("button", { name: "Continue" }).click();
+  };
+  portal.log.length = 0;
+  const first = await task("Fill the admission form", "http://127.0.0.1:4173/admission/1");
+  for (let n = 1; n <= 8; n++) {
+    await first.panel.getByText("Details for this page").waitFor();
+    await fill(first.panel);
+    await first.panel.getByText("Details for this page").waitFor({ state: "detached" });
+  }
+  await first.panel.getByRole("button", { name: "Approve" }).click();
+  await first.panel.getByText("The site confirms it.").waitFor();
+  expect(portal.log).toHaveLength(9);
+  await first.site.close(); await first.panel.close();
+
+  portal.log.length = 0;
+  const second = await task("Fill the admission form", "http://127.0.0.1:4173/admission/1");
+  await second.panel.getByText("Everything for all 8 pages").waitFor();
+  expect(portal.log).toEqual([]);
+  await fill(second.panel);
+  await second.panel.getByRole("button", { name: "Approve" }).click({ timeout: 40_000 });
+  await second.panel.getByText("The site confirms it.").waitFor();
+  expect(portal.log).toHaveLength(9);
+  await second.panel.getByLabel("History").click();
+  await second.panel.getByText("15 fields").waitFor({ state: "attached" });
+  const saved = second.panel.waitForEvent("download");
+  await second.panel.getByRole("button", { name: "Action log" }).first().click();
+  const log = readFileSync(await (await saved).path(), "utf8");
+  expect(log.trim().split("\n").map((l) => (JSON.parse(l) as { action: string }).action)).toContain("submit");
+  expect(log).not.toMatch(/Asha|asha@|9876543210/);
+}, 150_000);

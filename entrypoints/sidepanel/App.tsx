@@ -1,4 +1,4 @@
-import { goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
+import { learnedFields, toJsonl, type Catalog, type DetailsRequest, goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl } from "../../lib/session";
 import { EMPTY, extensionStore, Vault, WrongPassphrase, type VaultData } from "../../lib/vault";
@@ -51,7 +51,7 @@ export function App() {
         : screen === "model" ? <ModelScreen data={data} save={save} done={() => setScreen("chat")} />
         : screen === "details" ? <Details data={data} save={save} />
         : screen === "history" ? <History />
-        : <Chat data={data} demo={demo} view={view} setView={setView} abort={abort} busy={busy} />}
+        : <Chat save={save} data={data} demo={demo} view={view} setView={setView} abort={abort} busy={busy} />}
     </div>
   );
 }
@@ -149,9 +149,11 @@ function Details({ data, save }: { data: VaultData; save(d: VaultData): Promise<
 }
 
 function History() {
+  const [learned, setLearned] = useState<Catalog[]>([]);
   const [items, setItems] = useState<{ run: RunRecord; open: OperationRecord[] }[] | null>(null);
   const load = useCallback(async () => {
     const j = await openJournal();
+    setLearned(await j.knowledge.list());
     setItems(await Promise.all((await j.listRuns()).map(async (run) => ({ run, open: await j.unresolved({ runId: run.runId }) }))));
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -162,6 +164,12 @@ function History() {
     if (run) await j.updateRun(op.runId, { status: happened ? "DONE" : "NOT_DONE", outcomes: { ...run.outcomes, [op.goalId]: { status: happened ? "DONE" : "NOT_DONE", reason: happened ? "APPLIED" : "NOT_APPLIED", evidence: ["Confirmed by you"] } } });
     await load();
   };
+  const download = async (run: RunRecord): Promise<void> => {
+    const url = URL.createObjectURL(new Blob([toJsonl(run, await (await openJournal()).events(run.runId))], { type: "application/x-ndjson" }));
+    const a = Object.assign(document.createElement("a"), { href: url, download: `action-log-${run.runId.slice(0, 8)}.jsonl` });
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10_000);
+  };
   return <main>
     <h2>History</h2>
     {items?.length === 0 && <p className="dim">No tasks yet. Tasks are kept on this device for 30 days.</p>}
@@ -169,12 +177,19 @@ function History() {
       <p><strong>{run.goals.map(goalText).join(", ")}</strong><br /><span className="dim">{new URL(run.startUrl).host} · {new Date(run.createdAt).toLocaleString()}</span></p>
       <p>{STATUS_TEXT[run.status]}</p>
       {open.map((op) => <div key={op.operationId}><p>Check the site. Did “{goalText(op)}” happen?</p><div className="row"><button onClick={() => void resolve(op, true)}>Yes, it did</button><button onClick={() => void resolve(op, false)}>No, it did not</button></div></div>)}
-      {open.length === 0 && <button onClick={() => void openJournal().then((j) => j.deleteRun(run.runId)).then(load)}>Delete</button>}
+      <div className="row"><button onClick={() => void download(run)}>Action log</button>
+        {open.length === 0 && <button onClick={() => void openJournal().then((j) => j.deleteRun(run.runId)).then(load)}>Delete</button>}</div>
     </div>)}
+    <h2>Learned forms</h2>
+    <p className="dim">Page order and field names from finished tasks. Your answers are not part of this.</p>
+    {learned.map((c) => <details className="card" key={c.id}><summary>{goalText({ operation: c.operation, resource: c.topic })} · {new URL(c.origin).host}</summary>
+      <ol>{c.workflow.map((p) => <li key={p.page}>{p.title}{c.form.filter((f) => f.page === p.page).map((f) => <span className="dim" key={f.page}>: {f.fields.map((x) => x.label).join(", ")}</span>)}</li>)}</ol>
+      <p className="dim">{learnedFields(c).length} fields · used {c.runs} {c.runs === 1 ? "time" : "times"} · version {c.version}</p>
+      <button onClick={() => void openJournal().then((j) => j.knowledge.remove(c.id)).then(load)}>Forget</button></details>)}
   </main>;
 }
 
-function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; demo: boolean; view: RunView | null; setView: React.Dispatch<React.SetStateAction<RunView | null>>; abort: React.RefObject<AbortController | null>; busy: boolean }) {
+function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultData): Promise<void>; data: VaultData; demo: boolean; view: RunView | null; setView: React.Dispatch<React.SetStateAction<RunView | null>>; abort: React.RefObject<AbortController | null>; busy: boolean }) {
   const [site, setSite] = useState(demo ? `${DEMO_ORIGIN}/courses` : "");
   const [text, setText] = useState("");
   const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number } | null>(null);
@@ -186,7 +201,7 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
     if (demo) return;
     void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => { if (t?.url && /^https:/.test(t.url)) setSite(new URL(t.url).host + new URL(t.url).pathname); });
   }, [demo]);
-  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [view, plan]);
+  useEffect(() => { if (view?.ask?.kind !== "details") end.current?.scrollIntoView({ block: "end" }); }, [view, plan]);
 
   const send = (): void => {
     if (!text.trim() || busy) return;
@@ -203,7 +218,7 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
     abort.current = new AbortController();
     setView(NEW_VIEW);
     try {
-      await startRun({ url, goals: plan.goals, vault: data, demo, signal: abort.current.signal, change: (f) => setView((v) => (v ? f(v) : v)) });
+      await startRun({ url, goals: plan.goals, vault: data, saveDetails: (details) => save({ ...data, details }), demo, signal: abort.current.signal, change: (f) => setView((v) => (v ? f(v) : v)) });
     } catch (e) { setView(null); setErr(e instanceof Error ? e.message : "The task could not start."); }
   };
 
@@ -222,6 +237,7 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
       {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
       {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
       {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
+      {ask?.kind === "details" && <DetailsForm key={ask.request.fields.map((f) => f.name).join()} r={ask.request} demo={demo} answer={ask.answer} />}
       {ask?.kind === "takeOver" && <div className="card ask" role="group"><h2>{STATUS_TEXT[ask.reason]}</h2><p>Do this on the page. The assistant does not read what you type. Then resume.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Resume</button></div></div>}
       {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{STATUS_TEXT[view.status]}</h2>
         {view.result.goals.map((g) => { const o = view.result!.outcomes[g.goalId]; return <div key={g.goalId}><p>{goalText(g)}: {o ? reasonText(o.reason) : reasonText(view.reason) || "Not finished."}</p>{o?.evidence.map((e) => <p key={e} className="dim">{e}</p>)}</div>; })}</div>}
@@ -232,6 +248,26 @@ function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; dem
       <div className="row"><span className="dim">{model}</span><button className="send" aria-label="Send" onClick={send} disabled={busy || !text.trim()}>↑</button></div>
     </div>
   </>;
+}
+
+function DetailsForm({ r, demo, answer }: { r: DetailsRequest; demo: boolean; answer(v: { values: Record<string, string>; save: boolean } | null): void }) {
+  const types: Record<string, string> = { date: "date", email: "email", tel: "tel", number: "number", time: "time", month: "month" };
+  const submit = (e: FormEvent<HTMLFormElement>): void => {
+    e.preventDefault();
+    const f = new FormData(e.currentTarget);
+    answer({ values: Object.fromEntries(r.fields.map((x) => [x.name, String(f.get(x.name) ?? "").trim()]).filter(([, v]) => v !== "")), save: f.get("save-to-vault") !== null });
+  };
+  return <div className="card ask" role="group" aria-label="Details needed">
+    <h2>{r.whole ? `Everything for all ${r.pages} ${r.pages === 1 ? "page" : "pages"}` : "Details for this page"}</h2>
+    <p>{new URL(r.site).host} will receive these. The AI sees only the names.{r.whole ? " I will press Next on pages that have not changed. You press the final button." : ""}</p>
+    <form onSubmit={submit}>
+      {r.fields.map((f, i) => <div key={f.name}>{r.whole && f.page !== r.fields[i - 1]?.page && <p className="dim">{f.page}</p>}
+        <label>{f.label}{f.required ? "" : " (optional)"}{f.options.length > 0
+          ? <select name={f.name} autoFocus={i === 0} required={f.required} defaultValue={f.options.includes(f.value) ? f.value : ""}><option value="">Choose</option>{f.options.map((o) => <option key={o}>{o}</option>)}</select>
+          : <input name={f.name} autoFocus={i === 0} type={types[f.format] ?? "text"} step={f.format === "number" ? "any" : undefined} required={f.required} defaultValue={f.value} autoComplete="off" />}</label></div>)}
+      {!demo && <label className="row"><input name="save-to-vault" type="checkbox" defaultChecked style={{ width: "auto" }} />Save in the encrypted vault for next time</label>}
+      <div className="row"><button className="primary">Continue</button><button type="button" onClick={() => answer(null)}>Stop</button></div>
+    </form></div>;
 }
 
 function Action({ a, title, children }: { a: ActionSummary; title: string; children: ReactNode }) {

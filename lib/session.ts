@@ -32,7 +32,7 @@ async function tabFor(url: URL): Promise<number> {
   return created.id;
 }
 
-export async function startRun(input: { url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView }): Promise<void> {
+export async function startRun(input: { url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView; saveDetails(d: Readonly<Record<string, string>>): Promise<void> }): Promise<void> {
   // One task at a time across all panels, so two panels cannot act on the same goal.
   await navigator.locks.request("mnm-run", { ifAvailable: true }, async (lock) => {
     if (!lock) throw new Error("Another task is already running in a different window.");
@@ -40,7 +40,8 @@ export async function startRun(input: { url: URL; goals: readonly Goal[]; vault:
     const tabId = await tabFor(input.url);
     const planner = input.demo ? scriptedPlanner() : createPlanner(input.vault.model!);
     const { change, signal } = input;
-    const user = createUserPort(change, signal);
+    let details = input.vault.details;
+    const user = createUserPort(change, signal, input.demo ? undefined : async (v) => { details = { ...details, ...v }; await input.saveDetails(details); });
     const isDemoSite = input.url.origin === DEMO_ORIGIN;
     const run = newRun({ runId: crypto.randomUUID(), goals: input.goals, startUrl: input.url.origin + input.url.pathname, origins: [input.url.origin], profile: "general", privacyMode: input.vault.privacyMode, planner: planner.name, now: Date.now(), hostRef: String(tabId) });
     await j.saveRun(run);
