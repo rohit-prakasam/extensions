@@ -1,0 +1,39 @@
+{
+  "name": "b-agent-extension",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "wxt",
+    "prepare:types": "wxt prepare",
+    "typecheck": "wxt prepare && tsc --noEmit",
+    "test": "vitest run test/unit",
+    "test:e2e": "vitest run test/e2e",
+    "build": "wxt build",
+    "build:edge": "wxt build -b edge --mv3",
+    "build:opera": "wxt build -b opera --mv3",
+    "build:firefox": "wxt build -b firefox --mv3",
+    "build:safari": "wxt build -b safari --mv3",
+    "zip": "wxt zip && wxt zip -b firefox --mv3",
+    "check": "npm run typecheck && npm test && npm run build && npm run build:firefox"
+  },
+  "dependencies": {
+    "@b-agent/core": "file:vendor/b-agent-core-0.1.0.tgz",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1"
+  },
+  "devDependencies": {
+    "@types/chrome": "^0.3.10",
+    "@types/node": "^26.6.12",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "@wxt-dev/module-react": "^1.2.2",
+    "playwright-core": "^1.66.1",
+    "typescript": "^5.9.3",
+    "vitest": "^5.1.2",
+    "wxt": "^0.21.5"
+  }
+}

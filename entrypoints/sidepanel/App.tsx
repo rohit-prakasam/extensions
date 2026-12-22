@@ -1,0 +1,246 @@
+import { ModelError, parseRequest, providerBase, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord } from "@b-agent/core";
+import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl, type RunView } from "../../lib/session";
+import { EMPTY, extensionStore, Vault, WrongPassphrase, type VaultData } from "../../lib/vault";
+import { goalText, mask, nameText, reasonText, STATUS_TEXT } from "../../lib/words";
+
+type Screen = "chat" | "model" | "details" | "history";
+const IDLE_MS = 15 * 60_000;
+
+export function App() {
+  const [hasVault, setHasVault] = useState<boolean | null>(null);
+  const [vault, setVault] = useState<Vault | null>(null);
+  const [demo, setDemo] = useState(false);
+  const [data, setData] = useState<VaultData>(EMPTY);
+  const [screen, setScreen] = useState<Screen>("chat");
+  const [view, setView] = useState<RunView | null>(null);
+  const abort = useRef<AbortController | null>(null);
+  const busy = view !== null && view.result === null;
+
+  useEffect(() => { void extensionStore.get().then((v) => setHasVault(v !== undefined)); }, []);
+  // Lock after 15 idle minutes. A running task counts as use.
+  useEffect(() => {
+    if (!vault || busy) return;
+    let timer = 0;
+    const lock = (): void => { setVault(null); setData(EMPTY); setView(null); setScreen("chat"); };
+    const reset = (): void => { clearTimeout(timer); timer = window.setTimeout(lock, IDLE_MS); };
+    reset();
+    window.addEventListener("pointerdown", reset); window.addEventListener("keydown", reset);
+    return () => { clearTimeout(timer); window.removeEventListener("pointerdown", reset); window.removeEventListener("keydown", reset); };
+  }, [vault, busy]);
+
+  const opened = (v: Vault): void => { setVault(v); setData(v.data); setHasVault(true); if (!v.data.model) setScreen("model"); };
+  const save = async (d: VaultData): Promise<void> => { await vault?.save(d); setData(d); };
+
+  if (hasVault === null) return null;
+  const ready = vault !== null || demo;
+  return (
+    <div className="app">
+      <header>
+        <span className={busy ? "pill on" : "pill"} aria-hidden="true"><i /><i /></span>
+        <h1>Aegis Assistant</h1>
+        {busy && <button onClick={() => abort.current?.abort()}>Stop</button>}
+        {ready && !busy && <nav className="row">
+          {screen !== "chat" ? <Icon label="Back to chat" d="M15 5l-7 7 7 7" onClick={() => setScreen("chat")} /> : <>
+            {!demo && <Icon label="Saved details" d="M12 3l7 3v5c0 5-3 8-7 10-4-2-7-5-7-10V6z" onClick={() => setScreen("details")} />}
+            <Icon label="History" d="M4 12a8 8 0 1 0 3-6M4 4v4h4M12 8v4l3 2" onClick={() => setScreen("history")} />
+            {!demo && <Icon label="Model settings" d="M4 7h10M18 7h2M4 17h2M10 17h10M16 5v4M8 15v4" onClick={() => setScreen("model")} />}
+          </>}
+        </nav>}
+      </header>
+      {!ready ? <Gate hasVault={hasVault} onOpen={opened} onDemo={() => setDemo(true)} onForget={async () => { await extensionStore.clear(); setHasVault(false); }} />
+        : screen === "model" ? <ModelScreen data={data} save={save} done={() => setScreen("chat")} />
+        : screen === "details" ? <Details data={data} save={save} />
+        : screen === "history" ? <History />
+        : <Chat data={data} demo={demo} view={view} setView={setView} abort={abort} busy={busy} />}
+    </div>
+  );
+}
+
+function Icon({ label, d, onClick }: { label: string; d: string; onClick(): void }) {
+  return <button className="icon" aria-label={label} title={label} onClick={onClick}><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d={d} /></svg></button>;
+}
+
+/** Form with one busy state and one error line. */
+function SafeForm({ children, onSubmit, label }: { children: ReactNode; onSubmit(f: FormData): Promise<void>; label: string }) {
+  const [err, setErr] = useState("");
+  const [wait, setWait] = useState(false);
+  const go = async (e: FormEvent<HTMLFormElement>): Promise<void> => {
+    e.preventDefault();
+    setErr(""); setWait(true);
+    try { await onSubmit(new FormData(e.currentTarget)); } catch (x) { setErr(x instanceof Error ? x.message : "Something went wrong."); } finally { setWait(false); }
+  };
+  return <form onSubmit={(e) => void go(e)}>{children}{err && <p className="err" role="alert">{err}</p>}<div><button className="primary" disabled={wait}>{wait ? "Please wait…" : label}</button></div></form>;
+}
+
+function Gate({ hasVault, onOpen, onDemo, onForget }: { hasVault: boolean; onOpen(v: Vault): void; onDemo(): void; onForget(): Promise<void> }) {
+  const [sure, setSure] = useState(false);
+  return <main>
+    <h2>{hasVault ? "Unlock" : "Create a passphrase"}</h2>
+    {!hasVault && <p className="dim">It encrypts your model key and saved details on this device. It cannot be recovered. For adults only.</p>}
+    <SafeForm key={String(hasVault)} label={hasVault ? "Unlock" : "Create"} onSubmit={async (f) => {
+      const pass = String(f.get("pass"));
+      if (hasVault) { try { onOpen(await Vault.unlock(extensionStore, pass)); } catch (e) { throw e instanceof WrongPassphrase ? new Error("Wrong passphrase.") : e; } return; }
+      if (pass.length < 10) throw new Error("Use at least 10 characters.");
+      if (pass !== f.get("again")) throw new Error("The passphrases do not match.");
+      onOpen(await Vault.create(extensionStore, pass));
+    }}>
+      <label>Passphrase<input name="pass" type="password" autoFocus required autoComplete={hasVault ? "current-password" : "new-password"} /></label>
+      {!hasVault && <label>Repeat passphrase<input name="again" type="password" required autoComplete="new-password" /></label>}
+    </SafeForm>
+    {!hasVault && <button className="link" onClick={onDemo}>Try the demo without a model key</button>}
+    {hasVault && (sure
+      ? <div className="card warn"><p>This permanently deletes your saved model key and details. It cannot be undone.</p><div className="row"><button onClick={() => void onForget()}>Delete and start again</button><button onClick={() => setSure(false)}>Keep</button></div></div>
+      : <button className="link" onClick={() => setSure(true)}>Forgot passphrase</button>)}
+  </main>;
+}
+
+const PROVIDERS: Record<ProviderId, string> = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", compatible: "OpenAI-compatible address" };
+const MODEL_ERRORS: Record<string, string> = { AUTH: "MODEL_AUTH", RATE_LIMIT: "MODEL_RATE_LIMIT", NETWORK: "MODEL_NETWORK", TIMEOUT: "MODEL_TIMEOUT", REJECTED: "MODEL_REJECTED", UNAVAILABLE: "MODEL_UNAVAILABLE" };
+
+function ModelScreen({ data, save, done }: { data: VaultData; save(d: VaultData): Promise<void>; done(): void }) {
+  const [provider, setProvider] = useState<ProviderId>(data.model?.provider ?? "anthropic");
+  const saved = data.model?.provider === provider ? data.model : null;
+  return <main>
+    <h2>Model</h2>
+    <p className="dim">Requests go from this browser straight to the provider you choose, using your key. Your provider may charge you.</p>
+    <SafeForm key={provider} label="Test and save" onSubmit={async (f) => {
+      const text = (k: string): string => String(f.get(k) ?? "").trim();
+      const model: ModelConfig = { provider, model: text("model"), apiKey: text("key") || (saved?.apiKey ?? ""), ...(provider === "compatible" ? { baseUrl: text("base") } : {}) };
+      let origin: string;
+      try { origin = new URL(providerBase(model)).origin; } catch { throw new Error("Use a public https address, or http://localhost for a local model."); }
+      if (!await requestAccess([origin])) throw new Error("Allow access to the model provider to continue.");
+      try { await testModel(model); } catch (e) {
+        throw new Error(e instanceof ModelError ? reasonText(MODEL_ERRORS[e.code] ?? "MODEL_BAD_OUTPUT") : "The test failed.");
+      }
+      await save({ ...data, model, privacyMode: f.get("text") ? "standard" : "strict" });
+      done();
+    }}>
+      <label>Provider<select value={provider} onChange={(e) => setProvider(e.target.value as ProviderId)}>{Object.entries(PROVIDERS).map(([k, v]) => <option key={k} value={k}>{v}</option>)}</select></label>
+      {provider === "compatible" && <label>Address<input name="base" type="url" required defaultValue={saved?.baseUrl} placeholder="https://example.com/v1" /></label>}
+      <label>Model name<input name="model" required defaultValue={saved?.model ?? DEFAULT_MODELS[provider]} spellCheck={false} /></label>
+      <label>API key<input name="key" type="password" autoComplete="off" required={!saved && provider !== "compatible"} placeholder={saved ? "Saved. Leave empty to keep it." : ""} /></label>
+      <label className="row"><input name="text" type="checkbox" style={{ width: "auto" }} defaultChecked={data.privacyMode === "standard"} />Also send page text, with private data removed</label>
+    </SafeForm>
+  </main>;
+}
+
+function Details({ data, save }: { data: VaultData; save(d: VaultData): Promise<void> }) {
+  const [shown, setShown] = useState<string | null>(null);
+  const names = Object.keys(data.details);
+  return <main>
+    <h2>Saved details</h2>
+    <p className="dim">Hidden from AI. The website receives the real value only after you allow it.</p>
+    {names.map((k) => <div className="card" key={k}><div className="row" style={{ justifyContent: "space-between" }}>
+      <span><span className="dim">{nameText(k)}</span><br />{shown === k ? data.details[k] : mask(data.details[k] ?? "")}</span>
+      <span className="row"><button onClick={() => setShown(shown === k ? null : k)}>{shown === k ? "Hide" : "Show"}</button>
+        <button aria-label={`Delete ${nameText(k)}`} onClick={() => { const { [k]: _gone, ...rest } = data.details; void save({ ...data, details: rest }); }}>Delete</button></span></div></div>)}
+    <SafeForm key={names.length} label="Add" onSubmit={async (f) => {
+      const words = String(f.get("name")).trim().toLowerCase().replace(/[^a-z0-9 ]/g, "").split(/\s+/).filter(Boolean);
+      const key = words.map((w, i) => (i ? w.charAt(0).toUpperCase() + w.slice(1) : w)).join("");
+      if (!/^[a-z][a-zA-Z0-9]{0,39}$/.test(key)) throw new Error("Use a short name in English letters, such as Full name.");
+      if (/password|passcode|\botp\b|\bpin\b|cvv|card/i.test(words.join(" ")) && !/pin ?code/i.test(words.join(" "))) throw new Error("Passwords, codes and card numbers cannot be saved here.");
+      await save({ ...data, details: { ...data.details, [key]: String(f.get("value")).trim() } });
+    }}>
+      <label>Name<input name="name" required placeholder="Full name" list="names" /></label>
+      <datalist id="names">{["Full name", "Email", "Phone", "Address", "City", "Pin code"].map((n) => <option key={n} value={n} />)}</datalist>
+      <label>Value<input name="value" required autoComplete="off" /></label>
+    </SafeForm>
+  </main>;
+}
+
+function History() {
+  const [items, setItems] = useState<{ run: RunRecord; open: OperationRecord[] }[] | null>(null);
+  const load = useCallback(async () => {
+    const j = await openJournal();
+    setItems(await Promise.all((await j.listRuns()).map(async (run) => ({ run, open: await j.unresolved({ runId: run.runId }) }))));
+  }, []);
+  useEffect(() => { void load(); }, [load]);
+  const resolve = async (op: OperationRecord, happened: boolean): Promise<void> => {
+    const j = await openJournal();
+    await j.transition(op.operationId, happened ? "VERIFIED" : "NOT_APPLIED");
+    const run = await j.getRun(op.runId);
+    if (run) await j.updateRun(op.runId, { status: happened ? "DONE" : "NOT_DONE", outcomes: { ...run.outcomes, [op.goalId]: { status: happened ? "DONE" : "NOT_DONE", reason: happened ? "APPLIED" : "NOT_APPLIED", evidence: ["Confirmed by you"] } } });
+    await load();
+  };
+  return <main>
+    <h2>History</h2>
+    {items?.length === 0 && <p className="dim">No tasks yet. Tasks are kept on this device for 30 days.</p>}
+    {items?.map(({ run, open }) => <div className={open.length ? "card warn" : "card"} key={run.runId}>
+      <p><strong>{run.goals.map(goalText).join(", ")}</strong><br /><span className="dim">{new URL(run.startUrl).host} · {new Date(run.createdAt).toLocaleString()}</span></p>
+      <p>{STATUS_TEXT[run.status]}</p>
+      {open.map((op) => <div key={op.operationId}><p>Check the site. Did “{goalText(op)}” happen?</p><div className="row"><button onClick={() => void resolve(op, true)}>Yes, it did</button><button onClick={() => void resolve(op, false)}>No, it did not</button></div></div>)}
+      {open.length === 0 && <button onClick={() => void openJournal().then((j) => j.deleteRun(run.runId)).then(load)}>Delete</button>}
+    </div>)}
+  </main>;
+}
+
+function Chat({ data, demo, view, setView, abort, busy }: { data: VaultData; demo: boolean; view: RunView | null; setView: React.Dispatch<React.SetStateAction<RunView | null>>; abort: React.RefObject<AbortController | null>; busy: boolean }) {
+  const [site, setSite] = useState(demo ? DEMO_ORIGIN : "");
+  const [text, setText] = useState("");
+  const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number } | null>(null);
+  const [err, setErr] = useState("");
+  const end = useRef<HTMLDivElement>(null);
+  const model = demo ? "Demo, no AI" : data.model ? `${PROVIDERS[data.model.provider]} · ${data.model.model}` : "No model";
+
+  useEffect(() => {
+    if (demo) return;
+    void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => { if (t?.url && /^https:/.test(t.url)) setSite(new URL(t.url).host + new URL(t.url).pathname); });
+  }, [demo]);
+  useEffect(() => { end.current?.scrollIntoView({ block: "end" }); }, [view, plan]);
+
+  const send = (): void => {
+    if (!text.trim() || busy) return;
+    const p = parseRequest(text);
+    setErr(""); setView(null); setText("");
+    setPlan({ text: p.text, goals: p.goals, questions: p.questions, secrets: p.secretsRemoved });
+  };
+  const start = async (): Promise<void> => {
+    const url = toUrl(site);
+    if (!plan || !url) { setErr("Enter the site address, for example example.com."); return; }
+    if (!demo && !data.model) { setErr("Set up a model first."); return; }
+    if (!await requestAccess([url.origin])) { setErr("The assistant needs access to this site to help."); return; }
+    setErr("");
+    abort.current = new AbortController();
+    setView({ status: "RUNNING", reason: "", steps: ["RUNNING"], notices: [], ask: null, result: null });
+    try {
+      await startRun({ url, goals: plan.goals, vault: data, demo, signal: abort.current.signal, change: (f) => setView((v) => (v ? f(v) : v)) });
+    } catch (e) { setView(null); setErr(e instanceof Error ? e.message : "The task could not start."); }
+  };
+
+  const ask = view?.ask;
+  return <>
+    <main aria-live="polite">
+      <label className="site"><span aria-hidden="true">⛨</span><input aria-label="Site" value={site} onChange={(e) => setSite(e.target.value)} disabled={busy} placeholder="Site address" spellCheck={false} /><span>{data.privacyMode === "strict" ? "Hidden from AI" : "Private data hidden"}</span></label>
+      {!plan && <p className="dim">Say what to do, for example “Register for CS401” or “Add Blue Notebook to my cart”. You press the final button.</p>}
+      {plan && <div className="me">{plan.text}</div>}
+      {plan && plan.secrets > 0 && <div className="card warn">A password or code was removed from your request and not stored. Sign in on the site yourself.</div>}
+      {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span></div>}
+      {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
+      {err && <p className="err" role="alert">{err}</p>}
+      {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s as RunView["status"]]}</li>; })}</ul></div>}
+      {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
+      {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
+      {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
+      {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
+      {ask?.kind === "takeOver" && <div className="card ask" role="group"><h2>{STATUS_TEXT[ask.reason]}</h2><p>Do this on the page. The assistant does not read what you type. Then resume.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Resume</button></div></div>}
+      {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{STATUS_TEXT[view.status]}</h2>
+        {view.result.goals.map((g) => { const o = view.result!.outcomes[g.goalId]; return <div key={g.goalId}><p>{goalText(g)}: {o ? reasonText(o.reason) : reasonText(view.reason) || "Not finished."}</p>{o?.evidence.map((e) => <p key={e} className="dim">{e}</p>)}</div>; })}</div>}
+      <div ref={end} />
+    </main>
+    <div className="box">
+      <textarea aria-label="Request" rows={2} value={text} disabled={busy} placeholder="What would you like to do?" onChange={(e) => setText(e.target.value)} onKeyDown={(e) => { if (e.key === "Enter" && !e.shiftKey && !e.nativeEvent.isComposing) { e.preventDefault(); send(); } }} />
+      <div className="row"><span className="dim">{model}</span><button className="send" aria-label="Send" onClick={send} disabled={busy || !text.trim()}>↑</button></div>
+    </div>
+  </>;
+}
+
+function Action({ a, title, children }: { a: ActionSummary; title: string; children: ReactNode }) {
+  const risky = a.evidence === "L3" || a.quarantined;
+  return <div className={risky ? "card warn" : "card ask"} role="group" aria-label={title}>
+    <h2>{title}</h2>
+    <dl><dt>Task</dt><dd>{goalText(a.goal)}</dd><dt>Site</dt><dd>{a.site}</dd><dt>Button</dt><dd>{a.control}</dd>{a.item && <><dt>Item</dt><dd>{a.item}</dd></>}</dl>
+    {risky && <p>Check carefully. {a.quarantined ? "This page tries to instruct the AI." : `${a.why}.`}</p>}
+    <div className="row">{children}</div>
+  </div>;
+}

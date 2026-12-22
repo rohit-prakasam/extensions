@@ -1,0 +1,9 @@
+node_modules/
+dist/
+.output/
+.wxt/
+*.tgz
+.env*
+*.log
+test-results/
+!vendor/*.tgz
