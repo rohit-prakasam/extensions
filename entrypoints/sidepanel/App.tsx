@@ -37,7 +37,7 @@ export function App() {
     <div className="app">
       <header>
         <span className={busy ? "pill on" : "pill"} aria-hidden="true"><i /><i /></span>
-        <h1>Aegis Assistant</h1>
+        <h1>M&amp;M</h1>
         {busy && <button onClick={() => abort.current?.abort()}>Stop</button>}
         {ready && !busy && <nav className="row">
           {screen !== "chat" ? <Icon label="Back to chat" d="M15 5l-7 7 7 7" onClick={() => setScreen("chat")} /> : <>
@@ -94,7 +94,7 @@ function Gate({ hasVault, onOpen, onDemo, onForget }: { hasVault: boolean; onOpe
   </main>;
 }
 
-const PROVIDERS: Record<ProviderId, string> = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", compatible: "OpenAI-compatible address" };
+const PROVIDERS: Record<ProviderId, string> = { anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", groq: "Groq", compatible: "OpenAI-compatible address" };
 const MODEL_ERRORS: Record<string, string> = { AUTH: "MODEL_AUTH", RATE_LIMIT: "MODEL_RATE_LIMIT", NETWORK: "MODEL_NETWORK", TIMEOUT: "MODEL_TIMEOUT", REJECTED: "MODEL_REJECTED", UNAVAILABLE: "MODEL_UNAVAILABLE" };
 
 function ModelScreen({ data, save, done }: { data: VaultData; save(d: VaultData): Promise<void>; done(): void }) {

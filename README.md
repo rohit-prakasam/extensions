@@ -1,6 +1,6 @@
 # extensions
 
-Browser extension for the [b-agent](https://github.com/rohit-prakasam/b-agent) web agent. "Aegis" is a working name.
+Browser extension for the [b-agent](https://github.com/rohit-prakasam/b-agent) web agent. The product name is M&M (malware and masala).
 
 You write a task and choose the AI model. The assistant prepares it, and you press the final button. Your key and saved details are encrypted on this device.
 

@@ -14,7 +14,7 @@ export class WrongPassphrase extends Error {}
 
 const b64 = (b: ArrayBuffer | Uint8Array): string => btoa(String.fromCharCode(...new Uint8Array(b)));
 const un64 = (s: string): Uint8Array<ArrayBuffer> => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
-const AAD = new TextEncoder().encode("aegis-vault-v1");
+const AAD = new TextEncoder().encode("mnm-vault-v1");
 
 async function derive(pass: string, salt: Uint8Array<ArrayBuffer>): Promise<CryptoKey> {
   const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(pass.normalize("NFKC")), "PBKDF2", false, ["deriveKey"]);

@@ -11,7 +11,7 @@ import { startPortal } from "../node_modules/@b-agent/core/demo-portal/serve.mjs
 let ctx: BrowserContext, portal: { log: { path: string; fields: Record<string, string> }[]; close(): Promise<void> }, id: string;
 beforeAll(async () => {
   // Permission prompts cannot be clicked by automation, so this copy is granted the demo portal only.
-  const dir = mkdtempSync(join(tmpdir(), "aegis-ext-"));
+  const dir = mkdtempSync(join(tmpdir(), "mnm-ext-"));
   cpSync(resolve(".output/chrome-mv3"), dir, { recursive: true });
   const file = join(dir, "manifest.json");
   writeFileSync(file, JSON.stringify({ ...JSON.parse(readFileSync(file, "utf8")), host_permissions: ["http://127.0.0.1/*"] }));

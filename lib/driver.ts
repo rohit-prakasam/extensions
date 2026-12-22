@@ -1,7 +1,7 @@
 import { Stopped, type Driver, type Snapshot } from "@b-agent/core";
 import type { PageReader } from "@b-agent/core/page-reader";
 
-type Reader = { __aegisReader?: PageReader };
+type Reader = { __mnmReader?: PageReader };
 
 /** Operates one tab. The browser refuses any site that the user has not granted. */
 export class TabDriver implements Driver {
@@ -29,18 +29,18 @@ export class TabDriver implements Driver {
   }
   async observe(): Promise<Snapshot> {
     await this.loaded();
-    const s = await this.exec(() => (globalThis as Reader).__aegisReader?.snapshot(), []);
+    const s = await this.exec(() => (globalThis as Reader).__mnmReader?.snapshot(), []);
     if (!s) throw new Stopped("PAGE_NOT_READABLE");
     return s;
   }
   perform(v: string, r: string, a: "click" | "fill", x: string | null) {
-    return this.exec((v, r, a, x) => (globalThis as Reader).__aegisReader!.perform(v, r, a, x), [v, r, a, x] as [string, string, "click" | "fill", string | null]);
+    return this.exec((v, r, a, x) => (globalThis as Reader).__mnmReader!.perform(v, r, a, x), [v, r, a, x] as [string, string, "click" | "fill", string | null]);
   }
-  armPress(v: string, r: string) { return this.exec((v, r) => (globalThis as Reader).__aegisReader!.armPress(v, r), [v, r] as [string, string]); }
+  armPress(v: string, r: string) { return this.exec((v, r) => (globalThis as Reader).__mnmReader!.armPress(v, r), [v, r] as [string, string]); }
   async pressState() {
     // Does not inject: after navigation the reader is gone, which means the page moved on.
-    const [r] = await browser.scripting.executeScript({ target: { tabId: this.tabId }, func: () => (globalThis as Reader).__aegisReader?.pressState() ?? "none" });
+    const [r] = await browser.scripting.executeScript({ target: { tabId: this.tabId }, func: () => (globalThis as Reader).__mnmReader?.pressState() ?? "none" });
     return (r?.result ?? "none") as ReturnType<PageReader["pressState"]>;
   }
-  async disarm() { await browser.scripting.executeScript({ target: { tabId: this.tabId }, func: () => (globalThis as Reader).__aegisReader?.disarm() }); }
+  async disarm() { await browser.scripting.executeScript({ target: { tabId: this.tabId }, func: () => (globalThis as Reader).__mnmReader?.disarm() }); }
 }

@@ -34,7 +34,7 @@ async function tabFor(url: URL): Promise<number> {
 
 export async function startRun(input: { url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView }): Promise<void> {
   // One task at a time across all panels, so two panels cannot act on the same goal.
-  await navigator.locks.request("aegis-run", { ifAvailable: true }, async (lock) => {
+  await navigator.locks.request("mnm-run", { ifAvailable: true }, async (lock) => {
     if (!lock) throw new Error("Another task is already running in a different window.");
     const j = await openJournal();
     const tabId = await tabFor(input.url);
