@@ -339,8 +339,8 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {answers.length > 0 && <div className="card"><h2>Task runner answers</h2>{answers.map((a, i) => <p key={i}>{a.approved ? "Yes" : "No"}: {a.action}</p>)}</div>}
       {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
       {paused && <div className="card ask" role="group" aria-label="Paused"><h2>Paused because you used the page</h2><p>I will not type or click until you continue. Then I read the page again and ask before anything important.</p><div className="row"><button className="primary" onClick={() => paused(true)}>Continue</button><button onClick={() => { paused(false); abort.current?.abort(); }}>Stop the task</button></div></div>}
-      {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
-      {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
+      {ask?.kind === "press" && <Action a={ask.action} title={isPayment(ask.action) ? "Check the payment on the page, then press the highlighted button yourself" : "Press the highlighted button yourself"}><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
+      {ask?.kind === "approve" && <Action a={ask.action} title={isPayment(ask.action) ? "Are you sure you want to proceed with this payment?" : "Approve this action?"}><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
       {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p>{new URL(ask.site).protocol === "http:" && <p><strong>This site does not use https.</strong> Others on the network could read these details.</p>}<div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
       {ask?.kind === "details" && <DetailsForm key={ask.request.fields.map((f) => f.name).join()} r={ask.request} demo={demo} answer={ask.answer} />}
       {ask?.kind === "takeOver" && <TakeOver reason={ask.reason} hint={hint} answer={() => ask.answer(true)} stop={() => abort.current?.abort()} />}
@@ -392,6 +392,9 @@ function DetailsForm({ r, demo, answer }: { r: DetailsRequest; demo: boolean; an
       <div className="row"><button className="primary">Continue</button><button type="button" onClick={() => answer(null)}>Stop</button></div>
     </form></div>;
 }
+
+/** Money leaves the user's account. The card says so plainly. */
+const isPayment = (a: ActionSummary): boolean => /^(PAY_FEE|PAY_BILL|REACH_PAYMENT)$/.test(a.goal.operation);
 
 function Action({ a, title, children }: { a: ActionSummary; title: string; children: ReactNode }) {
   const risky = a.evidence === "L3" || a.quarantined;
