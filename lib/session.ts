@@ -77,7 +77,7 @@ export async function startRun(input: {
     let details = input.vault.details;
     const port = createUserPort(change, signal, input.demo ? undefined : async (v) => { details = { ...details, ...v }; await input.saveDetails(details); });
     const isDemoSite = input.url.origin === DEMO_ORIGIN;
-    const run = newRun({ runId: crypto.randomUUID(), goals: input.goals, startUrl: input.url.origin + input.url.pathname, origins: [input.url.origin], profile: "general", privacyMode: input.vault.privacyMode, planner: planner.name, now: Date.now(), hostRef: String(tabId) });
+    const run = newRun({ runId: crypto.randomUUID(), goals: input.goals, startUrl: input.url.origin + input.url.pathname, origins: [input.url.origin], profile: input.hook ? "ps11" : "general", privacyMode: input.vault.privacyMode, planner: planner.name, now: Date.now(), hostRef: String(tabId) });
     await j.saveRun(run);
     // Real input on the task page pauses the agent. Only the panel continues it.
     const driver = new TabDriver(tabId, {
@@ -124,7 +124,7 @@ export async function startRun(input: {
       },
     };
     const engine = new Engine({
-      journal: j, driver, planner, user, profileValues: input.vault.details, profile: "general", privacyMode: input.vault.privacyMode,
+      journal: j, driver, planner, user, profileValues: input.vault.details, profile: input.hook ? "ps11" : "general", privacyMode: input.vault.privacyMode,
       exemptOrigins: [input.url.origin], adapters: isDemoSite ? [demoPortalAdapter(DEMO_ORIGIN)] : [],
     });
     try {
