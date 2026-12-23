@@ -311,7 +311,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       });
       if (r) {
         const lines = rec.goals.map((g) => { const o = rec.outcomes[g.goalId]; return `${goalText(g)}: ${o ? `${o.status === "DONE" ? "done" : "not done"}. ${reasonText(o.reason)}` : "not finished."}${o?.evidence.length ? ` Evidence: ${o.evidence.join("; ")}` : ""}`; });
-        await sendReport(r, rec.status === "DONE" ? "done" : "not_done", `${STATUS_TEXT[rec.status] ?? rec.status}. ${lines.join(" ")}`, rec.runId);
+        await sendReport(r, rec.status === "DONE" ? "done" : "not_done", `${resultTitle(rec, STATUS_TEXT[rec.status] ?? rec.status)}. ${lines.join(" ")}`, rec.runId);
       }
     } catch (e) {
       setView(null); setErr(e instanceof Error ? e.message : "The task could not start.");
@@ -344,7 +344,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p>{new URL(ask.site).protocol === "http:" && <p><strong>This site does not use https.</strong> Others on the network could read these details.</p>}<div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
       {ask?.kind === "details" && <DetailsForm key={ask.request.fields.map((f) => f.name).join()} r={ask.request} demo={demo} answer={ask.answer} />}
       {ask?.kind === "takeOver" && <TakeOver reason={ask.reason} hint={hint} answer={() => ask.answer(true)} stop={() => abort.current?.abort()} />}
-      {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{STATUS_TEXT[view.status]}</h2>
+      {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{resultTitle(view.result, STATUS_TEXT[view.status])}</h2>
         {view.result.goals.map((g) => { const o = view.result!.outcomes[g.goalId]; return <div key={g.goalId}><p>{goalText(g)}: {o ? reasonText(o.reason) : reasonText(view.reason) || "Not finished."}</p>{o?.evidence.map((e) => <p key={e} className="dim">{e}</p>)}</div>; })}</div>}
       {sent && <p className={sent.startsWith("Report sent") ? "dim" : "err"} role="status">{sent}</p>}
       <div ref={end} />
@@ -392,6 +392,12 @@ function DetailsForm({ r, demo, answer }: { r: DetailsRequest; demo: boolean; an
       <div className="row"><button className="primary">Continue</button><button type="button" onClick={() => answer(null)}>Stop</button></div>
     </form></div>;
 }
+
+/** "Partly done: 1 of 2" when some goals finished and others did not, so a finished part is not hidden. */
+const resultTitle = (r: RunRecord, plain: string): string => {
+  const done = r.goals.filter((g) => r.outcomes[g.goalId]?.status === "DONE").length;
+  return done > 0 && done < r.goals.length ? `Partly done: ${done} of ${r.goals.length}` : plain;
+};
 
 /** Money leaves the user's account. The card says so plainly. */
 const isPayment = (a: ActionSummary): boolean => /^(PAY_FEE|PAY_BILL|REACH_PAYMENT)$/.test(a.goal.operation);
