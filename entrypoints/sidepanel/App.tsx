@@ -1,4 +1,4 @@
-import { learnedFields, toJsonl, type Catalog, type DetailsRequest, goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
+import { understandRequest, type ParsedRequest, learnedFields, toJsonl, type Catalog, type DetailsRequest, goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl, type HookAnswer, type TurnHint } from "../../lib/session";
 import { hookBase, loadRun, report, type HookRun } from "../../lib/hook";
@@ -216,6 +216,8 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
   const [paused, setPaused] = useState<((go: boolean) => void) | null>(null);
   /** What is outlined on the page while it is the user's turn. */
   const [hint, setHint] = useState<TurnHint | null>(null);
+  /** The model is reading a request that the rules did not fully understand. */
+  const [reading, setReading] = useState(false);
   /** Task-runner mode: the loaded run, the runner's answers, and whether the report was sent. */
   const [runId, setRunId] = useState("");
   const [hookRun, setHookRun] = useState<HookRun | null>(null);
@@ -265,10 +267,21 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
   });
 
   const send = (): void => {
-    if (!text.trim() || busy) return;
-    const p = parseRequest(text);
+    if (!text.trim() || busy || reading) return;
+    // A reply to open questions adds to the earlier request instead of replacing it.
+    const followUp = plan !== null && view === null && (plan.questions.length > 0 || plan.goals.length === 0);
+    const p = parseRequest(followUp ? `${plan.text} ${text.trim()}` : text);
+    const secrets = p.secretsRemoved + (followUp ? plan.secrets : 0);
     setErr(""); setView(null); setText("");
-    setPlan({ text: p.text, goals: p.goals, questions: p.questions, secrets: p.secretsRemoved });
+    const show = (r: ParsedRequest): void => setPlan({ text: r.text, goals: r.goals, questions: r.questions, secrets });
+    // What the fixed rules leave unclear is read once more by the model, checked against the user's own words.
+    if ((p.questions.length > 0 || p.goals.length === 0) && !demo && data.model) {
+      setReading(true);
+      show(p);
+      void understandRequest(data.model, p).then(show, () => show(p)).finally(() => setReading(false));
+      return;
+    }
+    show(p);
   };
   const load = async (): Promise<void> => {
     if (!data.hook) return;
@@ -332,8 +345,9 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {plan && <div className="me">{plan.text}</div>}
       {plan && plan.secrets > 0 && <div className="card warn"><strong>You will sign in yourself.</strong> A password or code was removed from your request and not stored. When the site asks for it, I will outline the fields on the task page and wait for you.</div>}
       {plan && http && <div className="card warn">This site does not use https. Others on the same network can read and change what is sent, including anything you type on it.</div>}
-      {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span>{hookRun && !sent && <div className="row"><button onClick={() => void sendReport(hookRun, "not_done", `The request could not be understood, so nothing was done. Open question: ${plan.questions.join(" ")}`, null)}>Report: could not do it</button></div>}</div>}
-      {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
+      {reading && <p className="dim" role="status">Reading your request more carefully…</p>}
+      {plan && !reading && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Type your answer below. I will add it to your request.</span>{hookRun && !sent && <div className="row"><button onClick={() => void sendReport(hookRun, "not_done", `The request could not be understood, so nothing was done. Open question: ${plan.questions.join(" ")}`, null)}>Report: could not do it</button></div>}</div>}
+      {plan && !reading && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}{g.constraints.length > 0 && <span className="dim"> · your conditions: {g.constraints.join("; ")}</span>}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
       {err && <p className="err" role="alert">{err}</p>}
       {view && <div className="card"><ul className="steps">{view.steps.length > 6 && <li className="dim">{view.steps.length - 6} earlier steps</li>}{view.steps.slice(-6).map((s, i, shown) => { const now = busy && i === shown.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
       {answers.length > 0 && <div className="card"><h2>Task runner answers</h2>{answers.map((a, i) => <p key={i}>{a.approved ? "Yes" : "No"}: {a.action}</p>)}</div>}
