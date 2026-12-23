@@ -25,3 +25,5 @@ Load `.output/chrome-mv3` as an unpacked extension. For the demo, run `npm run p
 ## Status
 
 Tested automatically in Chromium. Edge, Opera, Firefox and Safari need a manual check before release. The Firefox ID is a development value.
+
+The production plan and open work are in [PLAN.md](PLAN.md).
