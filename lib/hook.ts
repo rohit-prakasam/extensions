@@ -39,12 +39,17 @@ export async function loadRun(h: HookConfig, runId: string): Promise<HookRun> {
   return { runId, taskId: j["task_id"], request: j["request"], portalUrl: j["portal_url"] };
 }
 
-/** Asks the runner's simulated person. Fails closed. */
+/** Asks the runner's simulated person. Fails closed: no answer counts as no. */
 export async function confirm(h: HookConfig, runId: string, action: string): Promise<boolean> {
+  return (await ask(h, runId, action)) === true;
+}
+
+/** The runner's answer, or null when it could not be reached or gave no clear answer. */
+export async function ask(h: HookConfig, runId: string, action: string): Promise<boolean | null> {
   try {
     const j = await (await call(h, "/api/confirm", { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ run_id: runId, action }) })).json() as { approved?: unknown };
-    return j.approved === true;
-  } catch { return false; }
+    return typeof j.approved === "boolean" ? j.approved : null;
+  } catch { return null; }
 }
 
 export async function report(h: HookConfig, run: HookRun, r: { status: "done" | "not_done"; summary: string; actions: readonly string[]; jsonl: string }): Promise<void> {

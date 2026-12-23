@@ -3,7 +3,7 @@ import {
   type ActionSummary, type ChangeView, type Goal, type RunRecord, type UserPort,
 } from "@b-agent/core";
 import { TabDriver, type PageHint } from "./driver";
-import { confirm, type HookConfig } from "./hook";
+import { ask, type HookConfig } from "./hook";
 import type { VaultData } from "./vault";
 
 export const DEMO_ORIGIN = "http://127.0.0.1:4173";
@@ -50,7 +50,7 @@ export interface TurnHint extends PageHint {
 }
 
 /** A runner's answer to one confirmation, as shown in the panel. */
-export interface HookAnswer { action: string; approved: boolean }
+export interface HookAnswer { action: string; approved: boolean; unanswered?: boolean }
 
 /** After this many sign-in pages in a row the task stops instead of asking forever. */
 export const MAX_SIGN_IN = 4;
@@ -97,10 +97,11 @@ export async function startRun(input: {
     // The runner answers for the person. One answer covers one action; a "no" is final for it.
     const asked = async (a: ActionSummary): Promise<boolean> => {
       const action = describeAction(a);
-      const approved = await confirm(input.hook!.config, input.hook!.runId, action);
-      await j.log(run.runId, "confirm_hook", { action, approved });
-      input.hook!.answered({ action, approved });
-      return approved;
+      const answer = await ask(input.hook!.config, input.hook!.runId, action);
+      // No answer is treated as no, but recorded as what it was, not as the person's refusal.
+      await j.log(run.runId, "confirm_hook", { action, approved: answer === true, ...(answer === null ? { reason: "RUNNER_UNREACHABLE" } : {}) });
+      input.hook!.answered({ action, approved: answer === true, unanswered: answer === null });
+      return answer === true;
     };
     const user: UserPort = {
       ...port,
