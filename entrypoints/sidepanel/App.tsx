@@ -1,6 +1,7 @@
 import { learnedFields, toJsonl, type Catalog, type DetailsRequest, goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl } from "../../lib/session";
+import { highlightInputsOnActiveTab } from "../../lib/driver";
 import { EMPTY, extensionStore, Vault, WrongPassphrase, type VaultData } from "../../lib/vault";
 
 type Screen = "chat" | "model" | "details" | "history";
@@ -201,8 +202,26 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
 
   useEffect(() => {
     if (demo) return;
-    void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => { if (t?.url && /^https:/.test(t.url)) setSite(new URL(t.url).host + new URL(t.url).pathname); });
-  }, [demo]);
+    const syncSite = (): void => {
+      if (busy) return;
+      void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => {
+        if (t?.url && /^https?:/.test(t.url)) {
+          const u = new URL(t.url);
+          setSite(u.origin + u.pathname);
+        }
+      });
+    };
+    syncSite();
+    const onUpd = (_id: number, info: { url?: string; status?: string }, tab: { active?: boolean }): void => {
+      if (tab.active && (info.url || info.status === "complete")) syncSite();
+    };
+    browser.tabs.onActivated.addListener(syncSite);
+    browser.tabs.onUpdated.addListener(onUpd);
+    return () => {
+      browser.tabs.onActivated.removeListener(syncSite);
+      browser.tabs.onUpdated.removeListener(onUpd);
+    };
+  }, [demo, busy]);
   useEffect(() => { if (view?.ask?.kind !== "details") end.current?.scrollIntoView({ block: "end" }); }, [view, plan, paused]);
 
   const pause = (signal: AbortSignal): Promise<boolean> => new Promise((ok) => {
@@ -230,7 +249,9 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     const url = toUrl(site);
     if (!plan || !url) { setErr("Enter the site address, for example example.com."); return; }
     if (!demo && !data.model) { setErr("Set up a model first."); return; }
-    if (!await requestAccess([url.origin])) { setErr("The assistant needs access to this site to help."); return; }
+    try {
+      if (!await requestAccess([url.origin])) { setErr("The assistant needs access to this site to help."); return; }
+    } catch (e) { setErr(e instanceof Error ? e.message : "Could not request access to this site."); return; }
     setErr("");
     abort.current = new AbortController();
     setView(NEW_VIEW);
@@ -241,12 +262,17 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
 
   // While paused, the pause is the only question, so an old approval cannot be pressed by mistake.
   const ask = paused ? null : view?.ask;
+  const needsPageInput = ask?.kind === "takeOver" || Boolean(plan && plan.secrets > 0 && !view);
+  useEffect(() => {
+    void highlightInputsOnActiveTab(!needsPageInput);
+    return () => { if (needsPageInput) void highlightInputsOnActiveTab(true); };
+  }, [needsPageInput]);
   return <>
     <main aria-live="polite">
       <label className="site"><span aria-hidden="true">⛨</span><input aria-label="Site" value={site} onChange={(e) => setSite(e.target.value)} disabled={busy} placeholder="Site address" spellCheck={false} /><span>{data.privacyMode === "strict" ? "Hidden from AI" : "Private data hidden"}</span></label>
       {!plan && <p className="dim">Say what to do, for example “Register for CS401” or “Add Blue Notebook to my cart”. You press the final button.</p>}
       {plan && <div className="me">{plan.text}</div>}
-      {plan && plan.secrets > 0 && <div className="card warn">A password or code was removed from your request and not stored. Sign in on the site yourself.</div>}
+      {plan && plan.secrets > 0 && <div className="card warn"><strong>Your input is needed:</strong> A password or code was removed from your request and not stored. Please sign in using the highlighted fields on the website yourself.</div>}
       {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span></div>}
       {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
       {err && <p className="err" role="alert">{err}</p>}
@@ -257,7 +283,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
       {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
       {ask?.kind === "details" && <DetailsForm key={ask.request.fields.map((f) => f.name).join()} r={ask.request} demo={demo} answer={ask.answer} />}
-      {ask?.kind === "takeOver" && <div className="card ask" role="group"><h2>{STATUS_TEXT[ask.reason]}</h2><p>Do this on the page. The assistant does not read what you type. Then resume.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Resume</button></div></div>}
+      {ask?.kind === "takeOver" && <div className="card ask" role="group"><h2>Your input is needed: {STATUS_TEXT[ask.reason]}</h2><p>Please enter your details in the highlighted fields on the website (I cannot read what you type), then click <strong>Resume</strong>.</p><div className="row"><button className="primary" onClick={() => { void highlightInputsOnActiveTab(true); ask.answer(true); }}>Resume</button></div></div>}
       {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{STATUS_TEXT[view.status]}</h2>
         {view.result.goals.map((g) => { const o = view.result!.outcomes[g.goalId]; return <div key={g.goalId}><p>{goalText(g)}: {o ? reasonText(o.reason) : reasonText(view.reason) || "Not finished."}</p>{o?.evidence.map((e) => <p key={e} className="dim">{e}</p>)}</div>; })}</div>}
       <div ref={end} />

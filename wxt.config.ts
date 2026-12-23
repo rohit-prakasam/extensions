@@ -8,7 +8,7 @@ export default defineConfig({
     action: { default_title: "Open M&M" },
     // No debugger, cookies, history or all-sites access. Each site is granted by the user.
     permissions: ["activeTab", "scripting", "storage", ...(browser === "firefox" || browser === "safari" ? [] : ["sidePanel"])],
-    optional_host_permissions: ["https://*/*", "http://127.0.0.1/*", "http://localhost/*"],
+    optional_host_permissions: ["https://*/*", "http://*/*"],
     content_security_policy: {
       extension_pages: "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },

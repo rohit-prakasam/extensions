@@ -52,6 +52,59 @@ export interface PauseOptions {
   pause(): Promise<boolean>;
 }
 
+/** Highlights visible input fields on the active tab when manual user input is needed (e.g. login/password). */
+export async function highlightInputsOnActiveTab(clear = false): Promise<void> {
+  try {
+    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
+    if (tab?.id === undefined) return;
+    await browser.scripting.executeScript({
+      target: { tabId: tab.id },
+      args: [clear],
+      func: (shouldClear: boolean) => {
+        document.querySelectorAll("[data-mnm-hl]").forEach((el) => {
+          const h = el as HTMLElement;
+          h.style.outline = h.dataset.mnmOldOutline ?? "";
+          h.style.outlineOffset = h.dataset.mnmOldOffset ?? "";
+          h.style.boxShadow = h.dataset.mnmOldShadow ?? "";
+          delete h.dataset.mnmHl;
+          delete h.dataset.mnmOldOutline;
+          delete h.dataset.mnmOldOffset;
+          delete h.dataset.mnmOldShadow;
+        });
+        document.getElementById("mnm-input-banner")?.remove();
+        if (shouldClear) return;
+        const fields = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select'))
+          .filter((el) => {
+            const r = el.getBoundingClientRect();
+            const st = getComputedStyle(el);
+            return r.width > 0 && r.height > 0 && st.display !== "none" && st.visibility !== "hidden";
+          }) as HTMLElement[];
+        if (!fields.length) return;
+        fields.forEach((f) => {
+          f.dataset.mnmHl = "1";
+          f.dataset.mnmOldOutline = f.style.outline;
+          f.dataset.mnmOldOffset = f.style.outlineOffset;
+          f.dataset.mnmOldShadow = f.style.boxShadow;
+          f.style.outline = "3px solid #f59e0b";
+          f.style.outlineOffset = "2px";
+          f.style.boxShadow = "0 0 0 4px rgba(245, 158, 11, 0.25)";
+        });
+        fields[0]?.scrollIntoView({ behavior: "smooth", block: "center" });
+        const tip = document.createElement("div");
+        tip.id = "mnm-input-banner";
+        tip.textContent = "M&M: Please enter your details in the highlighted field(s), then click Resume.";
+        Object.assign(tip.style, {
+          position: "fixed", top: "12px", right: "12px", zIndex: "2147483647",
+          background: "#fef3c7", color: "#92400e", border: "2px solid #f59e0b",
+          borderRadius: "8px", padding: "8px 12px", font: "600 13px/1.4 system-ui, sans-serif",
+          boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
+        });
+        document.body.appendChild(tip);
+      },
+    });
+  } catch { /* Ignore tabs without permission yet */ }
+}
+
 /** Operates one tab. The browser refuses any site that the user has not granted. */
 export class TabDriver implements Driver {
   readonly requestInspectable = false;
@@ -129,7 +182,7 @@ export class TabDriver implements Driver {
       return r?.result as T;
     } catch (e) {
       // The browser reports a missing site grant as an error.
-      if (/access|permission|host/i.test(String(e))) throw new Stopped("NO_SITE_ACCESS");
+      if (/access|permission|host/i.test(String(e))) throw new Error(`Site access blocked: ${e instanceof Error ? e.message : String(e)}`);
       throw e;
     }
   }

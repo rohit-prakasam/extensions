@@ -16,7 +16,7 @@ export function toUrl(raw: string): URL | null {
   if (!s) return null;
   try {
     const u = new URL(/^https?:\/\//i.test(s) ? s : `https://${s}`);
-    return u.protocol === "https:" || u.origin === DEMO_ORIGIN ? u : null;
+    return u.protocol === "https:" || u.protocol === "http:" ? u : null;
   } catch { return null; }
 }
 
@@ -72,7 +72,7 @@ export async function startRun(input: { url: URL; goals: readonly Goal[]; vault:
     };
     const engine = new Engine({
       journal: j, driver, planner, user, profileValues: input.vault.details, profile: "general", privacyMode: input.vault.privacyMode,
-      exemptOrigins: isDemoSite ? [DEMO_ORIGIN] : [], adapters: isDemoSite ? [demoPortalAdapter(DEMO_ORIGIN)] : [],
+      exemptOrigins: [input.url.origin], adapters: isDemoSite ? [demoPortalAdapter(DEMO_ORIGIN)] : [],
     });
     try {
       const result = await engine.run(run.runId, signal);
