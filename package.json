@@ -21,7 +21,7 @@
     "check": "npm run typecheck && npm test && npm run build && npm run build:firefox"
   },
   "dependencies": {
-    "@b-agent/core": "file:vendor/b-agent-core-0.4.5.tgz",
+    "@b-agent/core": "file:vendor/b-agent-core-0.5.0.tgz",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },
