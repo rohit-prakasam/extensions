@@ -80,7 +80,8 @@ export async function startRun(input: {
     const run = newRun({ runId: crypto.randomUUID(), goals: input.goals, startUrl: input.url.origin + input.url.pathname, origins: [input.url.origin], profile: input.hook ? "ps11" : "general", privacyMode: input.vault.privacyMode, planner: planner.name, now: Date.now(), hostRef: String(tabId) });
     await j.saveRun(run);
     // Real input on the task page pauses the agent. Only the panel continues it.
-    const driver = new TabDriver(tabId, {
+    // In task-runner mode the runner, not a person, drives the task, so page input does not pause it.
+    const driver = new TabDriver(tabId, input.hook ? undefined : {
       pause: async () => {
         await j.log(run.runId, "user_took_over", { reason: "USER_INPUT" });
         const go = await input.pause(signal);
