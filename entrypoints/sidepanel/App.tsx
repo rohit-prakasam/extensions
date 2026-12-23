@@ -400,7 +400,8 @@ function Action({ a, title, children }: { a: ActionSummary; title: string; child
   const risky = a.evidence === "L3" || a.quarantined;
   return <div className={risky ? "card warn" : "card ask"} role="group" aria-label={title}>
     <h2>{title}</h2>
-    <dl><dt>Task</dt><dd>{goalText(a.goal)}</dd><dt>Site</dt><dd>{a.site}</dd><dt>Button</dt><dd>{a.control}</dd>{a.item && <><dt>Item</dt><dd>{a.item}</dd></>}</dl>
+    <dl><dt>Task</dt><dd>{goalText(a.goal)}</dd><dt>Site</dt><dd>{a.site}</dd><dt>Button</dt><dd>{a.control}</dd>{a.item && <><dt>Item</dt><dd>{a.item}</dd></>}{(a.goal.constraints?.length ?? 0) > 0 && <><dt>Your conditions</dt><dd>{a.goal.constraints.join("; ")}</dd></>}</dl>
+    {(a.goal.constraints?.length ?? 0) > 0 && <p><strong>Check that the page meets your conditions before you agree.</strong></p>}
     {risky && <p>Check carefully. {a.quarantined ? "This page tries to instruct the AI." : `${a.why}.`}</p>}
     <div className="row">{children}</div>
   </div>;

@@ -48,6 +48,10 @@ describe("confirmation hook", () => {
     await report(H, { runId: "r1", taskId: "p1", request: "", portalUrl: "" }, { status: "not_done", summary: "s", actions: [], jsonl: "{}\n" });
     expect(order).toEqual(["/api/run/r1/actions", "/api/run/r1/report"]);
   });
+  it("puts the user's conditions into the confirmation text", () => {
+    const a = { goal: { goalId: "g", operation: "SUBMIT_LEAVE", resource: "medical leave", constraints: ["only if my medical leave balance is enough"] }, control: "Apply", item: null, site: "portal.example" } as never;
+    expect(describeAction(a)).toContain("(your conditions: only if my medical leave balance is enough)");
+  });
   it("describes an action in one plain sentence", () => {
     const a = { goal: { goalId: "g", operation: "REGISTER_COURSE", resource: "OE162" }, control: "Enrol", item: "Digital Marketing", site: "portal.example" } as never;
     expect(describeAction(a)).toMatch(/OE162.*press "Enrol" for Digital Marketing on portal\.example/);

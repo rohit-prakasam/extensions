@@ -57,7 +57,7 @@ export const MAX_SIGN_IN = 4;
 
 /** One plain sentence for the confirmation hook and the log: task, button, item and site. */
 export const describeAction = (a: ActionSummary): string =>
-  `${goalText(a.goal)}: press "${a.control}"${a.item ? ` for ${a.item}` : ""} on ${a.site}`;
+  `${goalText(a.goal)}: press "${a.control}"${a.item ? ` for ${a.item}` : ""} on ${a.site}${a.goal.constraints?.length ? ` (your conditions: ${a.goal.constraints.join("; ")})` : ""}`;
 
 export async function startRun(input: {
   url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView; pause: AskPause;
