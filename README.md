@@ -18,6 +18,7 @@ Load `.output/chrome-mv3` as an unpacked extension. For the demo, run `npm run p
 ## Design
 
 - The task runs in the assistant panel. Closing the panel stops it. An action that may have been sent is never sent again.
+- Typing or clicking on the task page pauses the task. Only the panel continues it, and a step planned before the pause is never carried out.
 - The background script only opens the panel. Pages cannot send messages to the extension.
 - Access is granted one site at a time. There is no debugger, cookie, history or all-sites permission.
 - `vendor/` holds the exact core release. `package-lock.json` records its checksum, so `npm ci` rejects a changed file.

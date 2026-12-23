@@ -194,6 +194,8 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
   const [text, setText] = useState("");
   const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number } | null>(null);
   const [err, setErr] = useState("");
+  /** Set while the agent waits after the user used the task page. */
+  const [paused, setPaused] = useState<((go: boolean) => void) | null>(null);
   const end = useRef<HTMLDivElement>(null);
   const model = demo ? "Demo, no AI" : data.model ? `${PROVIDERS[data.model.provider]} · ${data.model.model}` : "No model";
 
@@ -201,7 +203,22 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     if (demo) return;
     void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => { if (t?.url && /^https:/.test(t.url)) setSite(new URL(t.url).host + new URL(t.url).pathname); });
   }, [demo]);
-  useEffect(() => { if (view?.ask?.kind !== "details") end.current?.scrollIntoView({ block: "end" }); }, [view, plan]);
+  useEffect(() => { if (view?.ask?.kind !== "details") end.current?.scrollIntoView({ block: "end" }); }, [view, plan, paused]);
+
+  const pause = (signal: AbortSignal): Promise<boolean> => new Promise((ok) => {
+    let done = false;
+    const answer = (go: boolean): void => {
+      if (done) return;
+      done = true;
+      signal.removeEventListener("abort", stop);
+      setPaused(null);
+      ok(go);
+    };
+    const stop = (): void => answer(false);
+    if (signal.aborted) { stop(); return; }
+    signal.addEventListener("abort", stop, { once: true });
+    setPaused(() => answer);
+  });
 
   const send = (): void => {
     if (!text.trim() || busy) return;
@@ -218,11 +235,12 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     abort.current = new AbortController();
     setView(NEW_VIEW);
     try {
-      await startRun({ url, goals: plan.goals, vault: data, saveDetails: (details) => save({ ...data, details }), demo, signal: abort.current.signal, change: (f) => setView((v) => (v ? f(v) : v)) });
+      await startRun({ url, goals: plan.goals, vault: data, saveDetails: (details) => save({ ...data, details }), demo, signal: abort.current.signal, pause, change: (f) => setView((v) => (v ? f(v) : v)) });
     } catch (e) { setView(null); setErr(e instanceof Error ? e.message : "The task could not start."); }
   };
 
-  const ask = view?.ask;
+  // While paused, the pause is the only question, so an old approval cannot be pressed by mistake.
+  const ask = paused ? null : view?.ask;
   return <>
     <main aria-live="polite">
       <label className="site"><span aria-hidden="true">⛨</span><input aria-label="Site" value={site} onChange={(e) => setSite(e.target.value)} disabled={busy} placeholder="Site address" spellCheck={false} /><span>{data.privacyMode === "strict" ? "Hidden from AI" : "Private data hidden"}</span></label>
@@ -234,6 +252,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {err && <p className="err" role="alert">{err}</p>}
       {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
       {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
+      {paused && <div className="card ask" role="group" aria-label="Paused"><h2>Paused because you used the page</h2><p>I will not type or click until you continue. Then I read the page again and ask before anything important.</p><div className="row"><button className="primary" onClick={() => paused(true)}>Continue</button><button onClick={() => { paused(false); abort.current?.abort(); }}>Stop the task</button></div></div>}
       {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
       {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
       {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}

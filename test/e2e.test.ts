@@ -75,6 +75,47 @@ it("refusing sends nothing and history records it", async () => {
   await panel.getByText("Register for CS401L").first().waitFor();
 }, 40_000);
 
+it("pauses when the user uses the page, sends nothing, and asks again after Continue", async () => {
+  portal.log.length = 0;
+  const { panel, site } = await task("Register for CS401L");
+  const approve = panel.getByRole("button", { name: "Approve" });
+  await approve.waitFor();
+  // A real click on the task page, while the approval is still open.
+  await site.bringToFront();
+  await site.locator("h1").click();
+  await panel.getByText("Paused because you used the page").waitFor();
+  await expect(approve.count()).resolves.toBe(0);
+  expect(portal.log).toEqual([]);
+  // Continue shows the question again. Nothing is sent until the user answers it.
+  await panel.getByRole("button", { name: "Continue" }).click();
+  await approve.waitFor();
+  await new Promise((r) => setTimeout(r, 500));
+  expect(portal.log).toEqual([]);
+  await approve.click();
+  await panel.getByText("The site confirms it.").waitFor();
+  expect(portal.log.map((l) => `${l.path}:${l.fields["course"]}`)).toEqual(["/register:CS401L"]);
+}, 40_000);
+
+it("stopping after a pause sends nothing and the log records the pause", async () => {
+  portal.log.length = 0;
+  const { panel, site } = await task("Fill the admission form", "http://127.0.0.1:4173/admission/1");
+  await panel.getByText("Details for this page").waitFor();
+  await site.bringToFront();
+  await site.locator("input").first().click();
+  await site.keyboard.type("x");
+  await panel.getByText("Paused because you used the page").waitFor();
+  await expect(panel.getByText("Details for this page").count()).resolves.toBe(0);
+  await panel.getByRole("button", { name: "Stop the task" }).click();
+  await panel.getByText("You stopped the task.").first().waitFor();
+  expect(portal.log).toEqual([]);
+  await panel.getByLabel("History").click();
+  const saved = panel.waitForEvent("download");
+  await panel.getByRole("button", { name: "Action log" }).first().click();
+  const actions = readFileSync(await (await saved).path(), "utf8").trim().split("\n").map((l) => JSON.parse(l) as { action: string; reason?: string });
+  expect(actions.some((a) => a.action === "user_took_over" && a.reason === "USER_INPUT")).toBe(true);
+  expect(actions.some((a) => a.action === "click" || a.action === "submit")).toBe(false);
+}, 40_000);
+
 it("asks page by page the first time, then once, and exports a log without values", async () => {
   const fill = async (panel: Page): Promise<void> => {
     const form = panel.getByRole("group", { name: "Details needed" });
