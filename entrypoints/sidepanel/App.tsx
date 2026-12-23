@@ -1,7 +1,7 @@
 import { learnedFields, toJsonl, type Catalog, type DetailsRequest, goalText, mask, ModelError, nameText, NEW_VIEW, parseRequest, providerBase, reasonText, STATUS_TEXT, testModel, DEFAULT_MODELS, type ActionSummary, type Goal, type ModelConfig, type OperationRecord, type ProviderId, type RunRecord, type RunView } from "@b-agent/core";
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl } from "../../lib/session";
-import { highlightInputsOnActiveTab } from "../../lib/driver";
+import { DEMO_ORIGIN, openJournal, requestAccess, startRun, toUrl, type HookAnswer, type TurnHint } from "../../lib/session";
+import { hookBase, loadRun, report, type HookRun } from "../../lib/hook";
 import { EMPTY, extensionStore, Vault, WrongPassphrase, type VaultData } from "../../lib/vault";
 
 type Screen = "chat" | "model" | "details" | "history";
@@ -111,6 +111,9 @@ function ModelScreen({ data, save, done }: { data: VaultData; save(d: VaultData)
       try { origin = new URL(providerBase(model)).origin; } catch { throw new Error("Use a public https address, or http://localhost for a local model."); }
       if (!await requestAccess([origin])) throw new Error("Allow access to the model provider to continue.");
       try { await testModel(model); } catch (e) {
+        const local = provider === "compatible" && /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:|\/|$)/.test(model.baseUrl ?? "");
+        // Local servers such as Ollama refuse browser extensions unless allowed, and report it like a bad key.
+        if (local && e instanceof ModelError && e.code === "AUTH") throw new Error("The local model server refused this extension. For Ollama, set OLLAMA_ORIGINS=chrome-extension://* (or moz-extension://* in Firefox), restart Ollama and test again.");
         throw new Error(e instanceof ModelError ? reasonText(MODEL_ERRORS[e.code] ?? "MODEL_BAD_OUTPUT") : "The test failed.");
       }
       await save({ ...data, model, privacyMode: f.get("text") ? "standard" : "strict" });
@@ -122,6 +125,20 @@ function ModelScreen({ data, save, done }: { data: VaultData; save(d: VaultData)
       <label>API key<input name="key" type="password" autoComplete="off" required={!saved && provider !== "compatible"} placeholder={saved ? "Saved. Leave empty to keep it." : ""} /></label>
       <label className="row"><input name="text" type="checkbox" style={{ width: "auto" }} defaultChecked={data.privacyMode === "standard"} />Also send page text, with private data removed</label>
     </SafeForm>
+    <h2>Task runner (optional)</h2>
+    <p className="dim">For practice and evaluation runs only. The runner then answers every “Approve this action?” for you, and receives the report and action log when a task ends. Leave it empty for normal use.</p>
+    <SafeForm key={data.hook?.base ?? "none"} label="Save task runner" onSubmit={async (f) => {
+      const base = hookBase(String(f.get("hbase") ?? ""));
+      const team = String(f.get("hteam") ?? "").trim() || (data.hook?.team ?? "");
+      if (!base) throw new Error("Use an https address, or http only on this computer or a local network.");
+      if (!team) throw new Error("Enter the team code.");
+      if (!await requestAccess([base.origin])) throw new Error("Allow access to the task runner to continue.");
+      await save({ ...data, hook: { base: base.origin, team } });
+    }}>
+      <label>Runner address<input name="hbase" type="url" required defaultValue={data.hook?.base} placeholder="http://192.168.1.10:8000" spellCheck={false} /></label>
+      <label>Team code<input name="hteam" type="password" autoComplete="off" required={!data.hook} placeholder={data.hook ? "Saved. Leave empty to keep it." : ""} /></label>
+    </SafeForm>
+    {data.hook && <button className="link" onClick={() => void save({ ...data, hook: null })}>Remove task runner</button>}
   </main>;
 }
 
@@ -197,13 +214,21 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
   const [err, setErr] = useState("");
   /** Set while the agent waits after the user used the task page. */
   const [paused, setPaused] = useState<((go: boolean) => void) | null>(null);
+  /** What is outlined on the page while it is the user's turn. */
+  const [hint, setHint] = useState<TurnHint | null>(null);
+  /** Task-runner mode: the loaded run, the runner's answers, and whether the report was sent. */
+  const [runId, setRunId] = useState("");
+  const [hookRun, setHookRun] = useState<HookRun | null>(null);
+  const [answers, setAnswers] = useState<HookAnswer[]>([]);
+  const [sent, setSent] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const model = demo ? "Demo, no AI" : data.model ? `${PROVIDERS[data.model.provider]} · ${data.model.model}` : "No model";
 
   useEffect(() => {
     if (demo) return;
     const syncSite = (): void => {
-      if (busy) return;
+      // Once a plan is shown the site is fixed, so switching tabs cannot change the target.
+      if (busy || plan || hookRun) return;
       void browser.tabs.query({ active: true, lastFocusedWindow: true }).then(([t]) => {
         if (t?.url && /^https?:/.test(t.url)) {
           const u = new URL(t.url);
@@ -221,7 +246,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       browser.tabs.onActivated.removeListener(syncSite);
       browser.tabs.onUpdated.removeListener(onUpd);
     };
-  }, [demo, busy]);
+  }, [demo, busy, plan, hookRun]);
   useEffect(() => { if (view?.ask?.kind !== "details") end.current?.scrollIntoView({ block: "end" }); }, [view, plan, paused]);
 
   const pause = (signal: AbortSignal): Promise<boolean> => new Promise((ok) => {
@@ -245,6 +270,28 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     setErr(""); setView(null); setText("");
     setPlan({ text: p.text, goals: p.goals, questions: p.questions, secrets: p.secretsRemoved });
   };
+  const load = async (): Promise<void> => {
+    if (!data.hook) return;
+    try {
+      const r = await loadRun(data.hook, runId.trim());
+      setHookRun(r); setSite(r.portalUrl); setText(r.request); setAnswers([]); setSent(""); setPlan(null); setView(null); setErr("");
+    } catch (e) { setErr(e instanceof Error ? e.message : "Could not load the run."); }
+  };
+  /** Sends the honest result to the task runner: status from the run record, never from the model. */
+  const sendReport = async (r: HookRun, status: "done" | "not_done", summary: string, runRecordId: string | null): Promise<void> => {
+    if (!data.hook) return;
+    try {
+      const j = await openJournal();
+      const rec = runRecordId ? await j.getRun(runRecordId) : null;
+      const jsonl = rec ? toJsonl(rec, await j.events(rec.runId)) : "";
+      const actions = jsonl.split("\n").filter(Boolean).map((l) => {
+        const { t: _t, run_id: _r, step: _s, ...o } = JSON.parse(l) as Record<string, unknown>;
+        return Object.entries(o).map(([k, v]) => (k === "action" ? String(v) : `${k}=${typeof v === "string" ? v : JSON.stringify(v)}`)).join(" ").slice(0, 300);
+      });
+      await report(data.hook, r, { status, summary: summary.slice(0, 1500), actions, jsonl });
+      setSent(`Report sent to the task runner: ${status === "done" ? "done" : "not done"}.`);
+    } catch (e) { setSent(`The report was not sent: ${e instanceof Error ? e.message : "unknown error"}`); }
+  };
   const start = async (): Promise<void> => {
     const url = toUrl(site);
     if (!plan || !url) { setErr("Enter the site address, for example example.com."); return; }
@@ -255,37 +302,51 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     setErr("");
     abort.current = new AbortController();
     setView(NEW_VIEW);
+    const r = hookRun;
     try {
-      await startRun({ url, goals: plan.goals, vault: data, saveDetails: (details) => save({ ...data, details }), demo, signal: abort.current.signal, pause, change: (f) => setView((v) => (v ? f(v) : v)) });
-    } catch (e) { setView(null); setErr(e instanceof Error ? e.message : "The task could not start."); }
+      const rec = await startRun({
+        url, goals: plan.goals, vault: data, saveDetails: (details) => save({ ...data, details }), demo, signal: abort.current.signal, pause, hint: setHint,
+        change: (f) => setView((v) => (v ? f(v) : v)),
+        hook: r && data.hook ? { config: data.hook, runId: r.runId, answered: (a) => setAnswers((x) => [...x, a]) } : null,
+      });
+      if (r) {
+        const lines = rec.goals.map((g) => { const o = rec.outcomes[g.goalId]; return `${goalText(g)}: ${o ? `${o.status === "DONE" ? "done" : "not done"}. ${reasonText(o.reason)}` : "not finished."}${o?.evidence.length ? ` Evidence: ${o.evidence.join("; ")}` : ""}`; });
+        await sendReport(r, rec.status === "DONE" ? "done" : "not_done", `${STATUS_TEXT[rec.status] ?? rec.status}. ${lines.join(" ")}`, rec.runId);
+      }
+    } catch (e) {
+      setView(null); setErr(e instanceof Error ? e.message : "The task could not start.");
+      if (r) await sendReport(r, "not_done", `The task could not run: ${e instanceof Error ? e.message : "unknown error"}. Nothing was submitted.`, null);
+    } finally { setHint(null); }
   };
 
   // While paused, the pause is the only question, so an old approval cannot be pressed by mistake.
   const ask = paused ? null : view?.ask;
-  const needsPageInput = ask?.kind === "takeOver" || Boolean(plan && plan.secrets > 0 && !view);
-  useEffect(() => {
-    void highlightInputsOnActiveTab(!needsPageInput);
-    return () => { if (needsPageInput) void highlightInputsOnActiveTab(true); };
-  }, [needsPageInput]);
+  const http = toUrl(site)?.protocol === "http:" && !demo;
+  const cannotStart = plan !== null && (plan.questions.length > 0 || plan.goals.length === 0);
   return <>
     <main aria-live="polite">
-      <label className="site"><span aria-hidden="true">⛨</span><input aria-label="Site" value={site} onChange={(e) => setSite(e.target.value)} disabled={busy} placeholder="Site address" spellCheck={false} /><span>{data.privacyMode === "strict" ? "Hidden from AI" : "Private data hidden"}</span></label>
+      <label className="site"><span aria-hidden="true">⛨</span><input aria-label="Site" value={site} onChange={(e) => setSite(e.target.value)} disabled={busy} placeholder="Site address" spellCheck={false} /><span>{http ? "Not secure (http)" : data.privacyMode === "strict" ? "Hidden from AI" : "Private data hidden"}</span></label>
+      {data.hook && !busy && <div className="row"><input aria-label="Run ID" value={runId} onChange={(e) => setRunId(e.target.value)} placeholder="Run ID from the task runner" spellCheck={false} /><button onClick={() => void load()} disabled={!runId.trim()}>Load</button></div>}
+      {hookRun && <p className="dim">Run {hookRun.runId} · task {hookRun.taskId}. The task runner answers approvals and gets the report.</p>}
       {!plan && <p className="dim">Say what to do, for example “Register for CS401” or “Add Blue Notebook to my cart”. You press the final button.</p>}
       {plan && <div className="me">{plan.text}</div>}
-      {plan && plan.secrets > 0 && <div className="card warn"><strong>Your input is needed:</strong> A password or code was removed from your request and not stored. Please sign in using the highlighted fields on the website yourself.</div>}
-      {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span></div>}
+      {plan && plan.secrets > 0 && <div className="card warn"><strong>You will sign in yourself.</strong> A password or code was removed from your request and not stored. When the site asks for it, I will outline the fields on the task page and wait for you.</div>}
+      {plan && http && <div className="card warn">This site does not use https. Others on the same network can read and change what is sent, including anything you type on it.</div>}
+      {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span>{hookRun && !sent && <div className="row"><button onClick={() => void sendReport(hookRun, "not_done", `The request could not be understood, so nothing was done. Open question: ${plan.questions.join(" ")}`, null)}>Report: could not do it</button></div>}</div>}
       {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
       {err && <p className="err" role="alert">{err}</p>}
-      {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
+      {view && <div className="card"><ul className="steps">{view.steps.length > 6 && <li className="dim">{view.steps.length - 6} earlier steps</li>}{view.steps.slice(-6).map((s, i, shown) => { const now = busy && i === shown.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
+      {answers.length > 0 && <div className="card"><h2>Task runner answers</h2>{answers.map((a, i) => <p key={i}>{a.approved ? "Yes" : "No"}: {a.action}</p>)}</div>}
       {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
       {paused && <div className="card ask" role="group" aria-label="Paused"><h2>Paused because you used the page</h2><p>I will not type or click until you continue. Then I read the page again and ask before anything important.</p><div className="row"><button className="primary" onClick={() => paused(true)}>Continue</button><button onClick={() => { paused(false); abort.current?.abort(); }}>Stop the task</button></div></div>}
       {ask?.kind === "press" && <Action a={ask.action} title="Press the highlighted button yourself"><button onClick={() => ask.answer("continue")}>I pressed it</button><button onClick={() => ask.answer("cancel")}>Do not do this</button></Action>}
       {ask?.kind === "approve" && <Action a={ask.action} title="Approve this action?"><button className="primary" onClick={() => ask.answer(true)}>Approve</button><button onClick={() => ask.answer(false)}>Refuse</button></Action>}
-      {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p><div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
+      {ask?.kind === "release" && <div className="card ask" role="group"><h2>Share saved details?</h2><p>{new URL(ask.site).host} will receive your {ask.names.map(nameText).join(", ")}.</p>{new URL(ask.site).protocol === "http:" && <p><strong>This site does not use https.</strong> Others on the network could read these details.</p>}<div className="row"><button className="primary" onClick={() => ask.answer(true)}>Share</button><button onClick={() => ask.answer(false)}>Do not share</button></div></div>}
       {ask?.kind === "details" && <DetailsForm key={ask.request.fields.map((f) => f.name).join()} r={ask.request} demo={demo} answer={ask.answer} />}
-      {ask?.kind === "takeOver" && <div className="card ask" role="group"><h2>Your input is needed: {STATUS_TEXT[ask.reason]}</h2><p>Please enter your details in the highlighted fields on the website (I cannot read what you type), then click <strong>Resume</strong>.</p><div className="row"><button className="primary" onClick={() => { void highlightInputsOnActiveTab(true); ask.answer(true); }}>Resume</button></div></div>}
+      {ask?.kind === "takeOver" && <TakeOver reason={ask.reason} hint={hint} answer={() => ask.answer(true)} stop={() => abort.current?.abort()} />}
       {view?.result && <div className={view.status === "DONE" ? "card" : "card warn"}><h2>{STATUS_TEXT[view.status]}</h2>
         {view.result.goals.map((g) => { const o = view.result!.outcomes[g.goalId]; return <div key={g.goalId}><p>{goalText(g)}: {o ? reasonText(o.reason) : reasonText(view.reason) || "Not finished."}</p>{o?.evidence.map((e) => <p key={e} className="dim">{e}</p>)}</div>; })}</div>}
+      {sent && <p className={sent.startsWith("Report sent") ? "dim" : "err"} role="status">{sent}</p>}
       <div ref={end} />
     </main>
     <div className="box">
@@ -293,6 +354,23 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       <div className="row"><span className="dim">{model}</span><button className="send" aria-label="Send" onClick={send} disabled={busy || !text.trim()}>↑</button></div>
     </div>
   </>;
+}
+
+const TURN: Record<string, string> = {
+  NEEDS_LOGIN: "Sign in on the page", NEEDS_OTP: "Enter the code on the page", NEEDS_CAPTCHA: "Complete the check on the page", NEEDS_DETAILS: "Fill in the missing details on the page",
+};
+/** The user's turn on the page: what to do, where, and why again. */
+function TakeOver({ reason, hint, answer, stop }: { reason: string; hint: TurnHint | null; answer(): void; stop(): void }) {
+  const again = reason === "NEEDS_LOGIN" && (hint?.attempt ?? 0) >= 2;
+  const title = hint?.expired && !again ? "The site signed you out. Sign in again" : again ? "The sign-in did not work. Try again" : TURN[reason] ?? STATUS_TEXT[reason as keyof typeof STATUS_TEXT];
+  return <div className="card ask" role="group" aria-label="Your turn">
+    <h2>Your input is needed: {title}</h2>
+    {hint?.says && <p>The site says: “{hint.says}”</p>}
+    <p>{hint && !hint.missing ? `I outlined ${hint.fields === 1 ? "the field" : `${hint.fields} fields`} on the task page in orange.` : "I could not outline the fields. Look for them on the task page."} Type there yourself; I cannot read what you type. Then press Resume.</p>
+    {hint?.expired && <p className="dim">After you sign in, I read the page again and continue. Steps already done are not repeated.</p>}
+    {again && <p className="dim">Attempt {hint!.attempt}. I stop after a few failed attempts.</p>}
+    <div className="row"><button className="primary" onClick={answer}>Resume</button><button onClick={stop}>Stop the task</button></div>
+  </div>;
 }
 
 function DetailsForm({ r, demo, answer }: { r: DetailsRequest; demo: boolean; answer(v: { values: Record<string, string>; save: boolean } | null): void }) {

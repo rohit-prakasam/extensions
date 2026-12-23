@@ -1,8 +1,9 @@
 import {
-  createPlanner, createUserPort, demoPortalAdapter, Engine, IndexedDbBackend, Journal, newRun, scriptedPlanner, DEFAULT_LIMITS,
-  type ChangeView, type Goal, type UserPort,
+  createPlanner, createUserPort, demoPortalAdapter, Engine, goalText, IndexedDbBackend, Journal, newRun, scriptedPlanner, Stopped, DEFAULT_LIMITS,
+  type ActionSummary, type ChangeView, type Goal, type RunRecord, type UserPort,
 } from "@b-agent/core";
-import { TabDriver } from "./driver";
+import { TabDriver, type PageHint } from "./driver";
+import { confirm, type HookConfig } from "./hook";
 import type { VaultData } from "./vault";
 
 export const DEMO_ORIGIN = "http://127.0.0.1:4173";
@@ -38,9 +39,36 @@ async function tabFor(url: URL): Promise<number> {
  */
 export type AskPause = (signal: AbortSignal) => Promise<boolean>;
 
-export async function startRun(input: { url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView; pause: AskPause; saveDetails(d: Readonly<Record<string, string>>): Promise<void> }): Promise<void> {
+/** Shown with "Your turn" cards: what is outlined on the page and why the user is asked again. */
+export interface TurnHint extends PageHint {
+  /** Sign-in pages read in a row. 2 or more: the last sign-in was not accepted. */
+  attempt: number;
+  /** The site signed the user out during the task. */
+  expired: boolean;
+  /** The outline could not be drawn, for example while the page was loading. */
+  missing: boolean;
+}
+
+/** A runner's answer to one confirmation, as shown in the panel. */
+export interface HookAnswer { action: string; approved: boolean }
+
+/** After this many sign-in pages in a row the task stops instead of asking forever. */
+export const MAX_SIGN_IN = 4;
+
+/** One plain sentence for the confirmation hook and the log: task, button, item and site. */
+export const describeAction = (a: ActionSummary): string =>
+  `${goalText(a.goal)}: press "${a.control}"${a.item ? ` for ${a.item}` : ""} on ${a.site}`;
+
+export async function startRun(input: {
+  url: URL; goals: readonly Goal[]; vault: VaultData; demo: boolean; signal: AbortSignal; change: ChangeView; pause: AskPause;
+  saveDetails(d: Readonly<Record<string, string>>): Promise<void>;
+  /** Shows or clears the hint for the current "Your turn" card. */
+  hint?(h: TurnHint | null): void;
+  /** When set, the runner's simulated person answers every approval instead of the panel. */
+  hook?: { config: HookConfig; runId: string; answered(a: HookAnswer): void } | null;
+}): Promise<RunRecord> {
   // One task at a time across all panels, so two panels cannot act on the same goal.
-  await navigator.locks.request("mnm-run", { ifAvailable: true }, async (lock) => {
+  return navigator.locks.request("mnm-run", { ifAvailable: true }, async (lock) => {
     if (!lock) throw new Error("Another task is already running in a different window.");
     const j = await openJournal();
     const tabId = await tabFor(input.url);
@@ -65,10 +93,35 @@ export async function startRun(input: { url: URL; goals: readonly Goal[]; vault:
       await driver.suspend();
       try { return await ask(); } finally { await driver.resume(); }
     };
+    // The runner answers for the person. One answer covers one action; a "no" is final for it.
+    const asked = async (a: ActionSummary): Promise<boolean> => {
+      const action = describeAction(a);
+      const approved = await confirm(input.hook!.config, input.hook!.runId, action);
+      await j.log(run.runId, "confirm_hook", { action, approved });
+      input.hook!.answered({ action, approved });
+      return approved;
+    };
     const user: UserPort = {
       ...port,
-      press: (a, pressed, s) => onPage(() => port.press(a, pressed, s)),
-      takeOver: (reason, detail, s) => onPage(() => port.takeOver(reason, detail, s)),
+      approve: async (a, s) => (input.hook ? asked(a) : port.approve(a, s)),
+      press: async (a, pressed, s) => {
+        if (input.hook && !await asked(a)) return "cancel";
+        return onPage(() => port.press(a, pressed, s));
+      },
+      takeOver: async (reason, detail, s) => {
+        const attempt = reason === "NEEDS_LOGIN" ? driver.loginStreak : 0;
+        if (attempt > MAX_SIGN_IN) {
+          await j.log(run.runId, "sign_in_failed", { attempts: attempt - 1 });
+          throw new Stopped("NO_PROGRESS");
+        }
+        const page = await driver.highlightFields(true);
+        input.hint?.({ fields: page?.fields ?? 0, says: page?.says ?? "", attempt, expired: reason === "NEEDS_LOGIN" && driver.signedIn, missing: !page || page.fields === 0 });
+        if (reason === "NEEDS_LOGIN" && driver.signedIn && attempt === 1) await j.log(run.runId, "session_expired", {});
+        try { return await onPage(() => port.takeOver(reason, detail, s)); } finally {
+          input.hint?.(null);
+          await driver.highlightFields(false);
+        }
+      },
     };
     const engine = new Engine({
       journal: j, driver, planner, user, profileValues: input.vault.details, profile: "general", privacyMode: input.vault.privacyMode,
@@ -77,6 +130,7 @@ export async function startRun(input: { url: URL; goals: readonly Goal[]; vault:
     try {
       const result = await engine.run(run.runId, signal);
       change((v) => ({ ...v, result, ask: null }));
+      return result;
     } finally { driver.close(); }
   });
 }

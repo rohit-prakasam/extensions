@@ -52,57 +52,71 @@ export interface PauseOptions {
   pause(): Promise<boolean>;
 }
 
-/** Highlights visible input fields on the active tab when manual user input is needed (e.g. login/password). */
-export async function highlightInputsOnActiveTab(clear = false): Promise<void> {
-  try {
-    const [tab] = await browser.tabs.query({ active: true, lastFocusedWindow: true });
-    if (tab?.id === undefined) return;
-    await browser.scripting.executeScript({
-      target: { tabId: tab.id },
-      args: [clear],
-      func: (shouldClear: boolean) => {
-        document.querySelectorAll("[data-mnm-hl]").forEach((el) => {
-          const h = el as HTMLElement;
-          h.style.outline = h.dataset.mnmOldOutline ?? "";
-          h.style.outlineOffset = h.dataset.mnmOldOffset ?? "";
-          h.style.boxShadow = h.dataset.mnmOldShadow ?? "";
-          delete h.dataset.mnmHl;
-          delete h.dataset.mnmOldOutline;
-          delete h.dataset.mnmOldOffset;
-          delete h.dataset.mnmOldShadow;
-        });
-        document.getElementById("mnm-input-banner")?.remove();
-        if (shouldClear) return;
-        const fields = Array.from(document.querySelectorAll('input:not([type="hidden"]):not([type="submit"]):not([type="button"]), textarea, select'))
-          .filter((el) => {
-            const r = el.getBoundingClientRect();
-            const st = getComputedStyle(el);
-            return r.width > 0 && r.height > 0 && st.display !== "none" && st.visibility !== "hidden";
-          }) as HTMLElement[];
-        if (!fields.length) return;
-        fields.forEach((f) => {
-          f.dataset.mnmHl = "1";
-          f.dataset.mnmOldOutline = f.style.outline;
-          f.dataset.mnmOldOffset = f.style.outlineOffset;
-          f.dataset.mnmOldShadow = f.style.boxShadow;
-          f.style.outline = "3px solid #f59e0b";
-          f.style.outlineOffset = "2px";
-          f.style.boxShadow = "0 0 0 4px rgba(245, 158, 11, 0.25)";
-        });
-        fields[0]?.scrollIntoView({ behavior: "smooth", block: "center" });
-        const tip = document.createElement("div");
-        tip.id = "mnm-input-banner";
-        tip.textContent = "M&M: Please enter your details in the highlighted field(s), then click Resume.";
-        Object.assign(tip.style, {
-          position: "fixed", top: "12px", right: "12px", zIndex: "2147483647",
-          background: "#fef3c7", color: "#92400e", border: "2px solid #f59e0b",
-          borderRadius: "8px", padding: "8px 12px", font: "600 13px/1.4 system-ui, sans-serif",
-          boxShadow: "0 4px 12px rgba(0,0,0,0.15)",
-        });
-        document.body.appendChild(tip);
-      },
-    });
-  } catch { /* Ignore tabs without permission yet */ }
+/** What the user sees on the page when it is their turn, as found by {@link highlightFields}. */
+export interface PageHint {
+  /** Number of fields outlined on the task page. */
+  fields: number;
+  /** Short visible error or alert text from the page, shown to the user only, never to the model. */
+  says: string;
+}
+
+/**
+ * Runs in the task page's isolated world. Outlines the fields the user should fill and returns the
+ * page's visible alert text. Fields that are covered, transparent or off the page are not outlined,
+ * so a planted decoy field is not promoted. Original styles are kept in the isolated world, not in
+ * the page's DOM attributes.
+ */
+function markFields(on: boolean): PageHint {
+  type Kept = { el: HTMLElement; outline: string; offset: string; shadow: string };
+  const g = globalThis as { __mnmKept?: Kept[]; __mnmTip?: HTMLElement };
+  for (const k of g.__mnmKept ?? []) { k.el.style.outline = k.outline; k.el.style.outlineOffset = k.offset; k.el.style.boxShadow = k.shadow; }
+  g.__mnmKept = [];
+  g.__mnmTip?.remove();
+  delete g.__mnmTip;
+  if (!on) return { fields: 0, says: "" };
+  const shown = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    if (r.width < 4 || r.height < 4) return false;
+    for (let e: Element | null = el; e; e = e.parentElement) {
+      const st = getComputedStyle(e);
+      if (st.display === "none" || st.visibility === "hidden" || Number(st.opacity) < 0.1 || e.getAttribute("aria-hidden") === "true" || (e as HTMLElement).inert) return false;
+    }
+    return true;
+  };
+  const onTop = (el: Element): boolean => {
+    const r = el.getBoundingClientRect();
+    const x = Math.min(Math.max(r.left + r.width / 2, 0), innerWidth - 1), y = Math.min(Math.max(r.top + r.height / 2, 0), innerHeight - 1);
+    const hit = document.elementFromPoint(x, y);
+    return hit === null || hit === el || el.contains(hit) || (hit instanceof HTMLLabelElement && hit.control === el);
+  };
+  const all = Array.from(document.querySelectorAll<HTMLElement>("input, textarea, select"))
+    .filter((el) => !/^(hidden|submit|button|reset|image|file)$/i.test((el as HTMLInputElement).type ?? "") && !(el as HTMLInputElement).disabled && shown(el));
+  // A sign-in form: only the fields of the form that holds the password. Otherwise the empty fields.
+  const secret = all.find((el) => (el as HTMLInputElement).type === "password");
+  const form = secret?.closest("form");
+  const fields = (secret ? all.filter((el) => (form ? el.closest("form") === form : true)) : all.filter((el) => !(el as HTMLInputElement).value))
+    .filter((el) => { el.scrollIntoView({ block: "nearest" }); return onTop(el); });
+  for (const el of fields) {
+    g.__mnmKept.push({ el, outline: el.style.outline, offset: el.style.outlineOffset, shadow: el.style.boxShadow });
+    el.style.outline = "3px solid #f59e0b";
+    el.style.outlineOffset = "2px";
+    el.style.boxShadow = "0 0 0 4px rgba(245, 158, 11, 0.25)";
+  }
+  fields[0]?.scrollIntoView({ block: "center" });
+  const says = Array.from(document.querySelectorAll('[role="alert"], [aria-live="assertive"], .error, .alert, .flash, .notice'))
+    .filter(shown).map((e) => (e.textContent ?? "").replace(/\s+/g, " ").trim()).filter(Boolean).join(" ").slice(0, 200);
+  if (fields.length) {
+    // A closed shadow root, so page scripts cannot read or restyle the banner.
+    const host = document.createElement("div");
+    const root = host.attachShadow({ mode: "closed" });
+    const tip = document.createElement("div");
+    tip.textContent = "M&M: fill the outlined field(s) yourself, then press Resume in the M&M panel.";
+    tip.setAttribute("style", "position:fixed;top:12px;right:12px;z-index:2147483647;background:#fef3c7;color:#92400e;border:2px solid #f59e0b;border-radius:8px;padding:8px 12px;font:600 13px/1.4 system-ui,sans-serif;box-shadow:0 4px 12px rgba(0,0,0,.15);pointer-events:none");
+    root.appendChild(tip);
+    document.documentElement.appendChild(host);
+    g.__mnmTip = host;
+  }
+  return { fields: fields.length, says };
 }
 
 /** Operates one tab. The browser refuses any site that the user has not granted. */
@@ -115,6 +129,10 @@ export class TabDriver implements Driver {
   /** The pause count at the time each page reading was taken. */
   private readonly taken = new Map<string, number>();
   private gate: Promise<boolean> | null = null;
+  /** Sign-in pages read in a row. Two or more means the last sign-in did not work. */
+  loginStreak = 0;
+  /** A page after a sign-in page was read, so a later sign-in page means the site signed the user out. */
+  signedIn = false;
   /** The user chose to stop after a pause. Nothing more happens on the page. */
   private stopped = false;
   private readonly listener = (m: unknown, sender: { id?: string; tab?: { id?: number } }): undefined => {
@@ -182,10 +200,15 @@ export class TabDriver implements Driver {
       return r?.result as T;
     } catch (e) {
       // The browser reports a missing site grant as an error.
-      if (/access|permission|host/i.test(String(e))) throw new Error(`Site access blocked: ${e instanceof Error ? e.message : String(e)}`);
+      if (/access|permission|host/i.test(String(e))) throw new Stopped("NO_SITE_ACCESS");
       throw e;
     }
   }
+  /** Outlines the fields the user should fill on the task tab, or removes the outline. Never throws. */
+  async highlightFields(on: boolean): Promise<PageHint | null> {
+    try { return await this.inPage(markFields, [on]); } catch { return null; }
+  }
+
   async observe(): Promise<Snapshot> {
     await this.checkpoint();
     await this.loaded();
@@ -194,6 +217,8 @@ export class TabDriver implements Driver {
     const s = await this.exec(() => (globalThis as Reader).__mnmReader?.snapshot(), []);
     if (!s) throw new Stopped("PAGE_NOT_READABLE");
     this.taken.set(s.viewId, epoch);
+    if (s.signals?.login) this.loginStreak++;
+    else { if (this.loginStreak > 0) this.signedIn = true; this.loginStreak = 0; }
     return s;
   }
   async perform(v: string, r: string, a: "click" | "fill", x: string | null): Promise<Perform> {

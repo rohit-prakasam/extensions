@@ -1,9 +1,12 @@
 import type { ModelConfig, PrivacyMode } from "@b-agent/core";
+import type { HookConfig } from "./hook";
 
 export interface VaultData {
   readonly model: ModelConfig | null;
   readonly details: Readonly<Record<string, string>>;
   readonly privacyMode: PrivacyMode;
+  /** Optional task runner that answers confirmations and receives reports. Kept encrypted, never sent to the model. */
+  readonly hook?: HookConfig | null;
 }
 interface Stored { v: 1; salt: string; iv: string; data: string }
 export interface VaultStore { get(): Promise<Stored | undefined>; set(v: Stored): Promise<void>; clear(): Promise<void> }

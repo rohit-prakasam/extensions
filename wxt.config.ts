@@ -10,7 +10,7 @@ export default defineConfig({
     permissions: ["activeTab", "scripting", "storage", ...(browser === "firefox" || browser === "safari" ? [] : ["sidePanel"])],
     optional_host_permissions: ["https://*/*", "http://*/*"],
     content_security_policy: {
-      extension_pages: "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http://127.0.0.1:* http://localhost:*; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
+      extension_pages: "default-src 'self'; script-src 'self'; object-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; connect-src 'self' https: http:; frame-ancestors 'none'; base-uri 'none'; form-action 'none'",
     },
     ...(browser === "firefox"
       ? { browser_specific_settings: { gecko: { id: "mnm@malwareandmasala.com", strict_min_version: "140.0", data_collection_permissions: { required: ["websiteContent"] } } } }
