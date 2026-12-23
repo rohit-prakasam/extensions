@@ -31,7 +31,7 @@ git switch -c feat/E-01-user-takes-over
 
 An item is finished when its "Done when" check is an automated test and the pipeline is green.
 
-**Known leak until C-15 is released:** names and phone numbers typed in the request reach the AI unmasked. Use only fictional data in tests with a real model.
+**Request text:** core 0.4.2 keeps emails, phone numbers, IDs and clearly worded names away from the AI. Unusual wording, such as a name in lower case, can still pass until the PII endpoint is connected. Use only fictional data in tests with a real model.
 
 ## Start now
 

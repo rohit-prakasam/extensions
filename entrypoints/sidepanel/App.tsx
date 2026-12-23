@@ -192,7 +192,7 @@ function History() {
 function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultData): Promise<void>; data: VaultData; demo: boolean; view: RunView | null; setView: React.Dispatch<React.SetStateAction<RunView | null>>; abort: React.RefObject<AbortController | null>; busy: boolean }) {
   const [site, setSite] = useState(demo ? `${DEMO_ORIGIN}/courses` : "");
   const [text, setText] = useState("");
-  const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number } | null>(null);
+  const [plan, setPlan] = useState<{ text: string; goals: readonly Goal[]; questions: readonly string[]; secrets: number; kept: readonly string[] } | null>(null);
   const [err, setErr] = useState("");
   const end = useRef<HTMLDivElement>(null);
   const model = demo ? "Demo, no AI" : data.model ? `${PROVIDERS[data.model.provider]} · ${data.model.model}` : "No model";
@@ -207,7 +207,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
     if (!text.trim() || busy) return;
     const p = parseRequest(text);
     setErr(""); setView(null); setText("");
-    setPlan({ text: p.text, goals: p.goals, questions: p.questions, secrets: p.secretsRemoved });
+    setPlan({ text: p.text, goals: p.goals, questions: p.questions, secrets: p.secretsRemoved, kept: p.kept });
   };
   const start = async (): Promise<void> => {
     const url = toUrl(site);
@@ -230,7 +230,7 @@ function Chat({ save, data, demo, view, setView, abort, busy }: { save(d: VaultD
       {plan && <div className="me">{plan.text}</div>}
       {plan && plan.secrets > 0 && <div className="card warn">A password or code was removed from your request and not stored. Sign in on the site yourself.</div>}
       {plan && plan.questions.length > 0 && <div className="card ask">{plan.questions.map((q) => <p key={q}>{q}</p>)}<span className="dim">Send the request again with this answer.</span></div>}
-      {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
+      {plan && plan.questions.length === 0 && !view && <div className="card ask"><p>I will do only this:</p><ul>{plan.goals.map((g) => <li key={g.goalId}>{goalText(g)}</li>)}</ul><p className="dim">The AI sees this text.{plan.kept.length > 0 ? ` Kept on this device: ${plan.kept.map(nameText).join(", ")}.` : ""} If it still shows a name, remove the name and add it when I ask for details.</p><div className="row"><button className="primary" onClick={() => void start()}>Start</button><button onClick={() => { setText(plan.text); setPlan(null); }}>Edit</button></div></div>}
       {err && <p className="err" role="alert">{err}</p>}
       {view && <div className="card"><ul className="steps">{view.steps.map((s, i) => { const now = busy && i === view.steps.length - 1; return <li key={i} className={now ? "now" : ""}><span className="mark" aria-hidden="true">{now ? "●" : "✓"}</span>{STATUS_TEXT[s]}</li>; })}</ul></div>}
       {view && view.notices.length > 0 && <details className="card warn"><summary>This page contains text that tries to instruct the AI. It was withheld.</summary>{view.notices.map((n) => <p key={n} className="dim">“{n.slice(0, 300)}”</p>)}</details>}
